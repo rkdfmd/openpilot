@@ -1156,28 +1156,33 @@ class HudRenderer(Widget):
     dw = 80
 
     if self._show_tpms in (1, 3):
-      self._draw_tpms_values(bx, rect.y + 130, dw, fl, fr, rl_v, rr)
+      # The experiment/steering-wheel button is painted above the HUD layer.
+      # Keep both pressure rows below its full circular background.
+      upper_y = rect.y + UI_CONFIG.border_size + UI_CONFIG.button_size + 64
+      self._draw_tpms_values(bx, upper_y, dw, fl, fr, rl_v, rr, row_offsets=(0, 60))
     if self._show_tpms in (2, 3):
       self._draw_tpms_values(bx, rect.y + rect.height - 125, dw, fl, fr, rl_v, rr)
 
   def _draw_tpms_values(
     self, bx: float, by: float, dw: float,
     fl: float, fr: float, rl_v: float, rr: float,
+    *, row_offsets: tuple[int, int] = (-55, 70),
   ) -> None:
+    front_y, rear_y = by + row_offsets[0], by + row_offsets[1]
     draw_text_ui_style(
-      self._get_tpms_text(fl), bx - dw, by - 55, 40, self._get_tpms_color(fl),
+      self._get_tpms_text(fl), bx - dw, front_y, 40, self._get_tpms_color(fl),
       font=self._font_display, border_width=1.0, shadow_offset=4.0, align='center_bottom',
     )
     draw_text_ui_style(
-      self._get_tpms_text(fr), bx + dw, by - 55, 40, self._get_tpms_color(fr),
+      self._get_tpms_text(fr), bx + dw, front_y, 40, self._get_tpms_color(fr),
       font=self._font_display, border_width=1.0, shadow_offset=4.0, align='center_bottom',
     )
     draw_text_ui_style(
-      self._get_tpms_text(rl_v), bx - dw, by + 70, 40, self._get_tpms_color(rl_v),
+      self._get_tpms_text(rl_v), bx - dw, rear_y, 40, self._get_tpms_color(rl_v),
       font=self._font_display, border_width=1.0, shadow_offset=4.0, align='center_bottom',
     )
     draw_text_ui_style(
-      self._get_tpms_text(rr), bx + dw, by + 70, 40, self._get_tpms_color(rr),
+      self._get_tpms_text(rr), bx + dw, rear_y, 40, self._get_tpms_color(rr),
       font=self._font_display, border_width=1.0, shadow_offset=4.0, align='center_bottom',
     )
 

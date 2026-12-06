@@ -519,9 +519,9 @@ def test_tpms_legacy_display_boundaries(hud_module, value, expected_text, expect
 
 @pytest.mark.parametrize(("show_tpms", "expected_y"), (
   (0, []),
-  (1, [180]),
+  (1, [336]),
   (2, [675]),
-  (3, [180, 675]),
+  (3, [336, 675]),
 ))
 def test_tpms_position_follows_show_tpms(hud_module, monkeypatch, show_tpms, expected_y):
   module, fake_ui_state = hud_module
@@ -531,13 +531,51 @@ def test_tpms_position_follows_show_tpms(hud_module, monkeypatch, show_tpms, exp
     "carState": SimpleNamespace(tpms=SimpleNamespace(fl=31, fr=32, rl=33, rr=34)),
   }
   calls = []
-  monkeypatch.setattr(renderer, "_draw_tpms_values", lambda bx, by, dw, *values: calls.append((bx, by, dw, values)))
+  monkeypatch.setattr(renderer, "_draw_tpms_values",
+                      lambda bx, by, dw, *values, **kwargs: calls.append((bx, by, dw, values)))
 
   renderer._draw_tpms(module.rl.Rectangle(10, 50, 1000, 750))
 
   assert [call[1] for call in calls] == expected_y
   assert all(call[0] == 885 and call[2] == 80 for call in calls)
   assert all(call[3] == (31.0, 32.0, 33.0, 34.0) for call in calls)
+
+
+@pytest.mark.parametrize("width,height", ((2160, 1080), (1200, 1080), (1000, 750)))
+@pytest.mark.parametrize("mode", (1, 2, 3))
+def test_tpms_rows_clear_upper_button_and_preserve_bottom_layout(hud_module, monkeypatch, width, height, mode):
+  module, fake_ui_state = hud_module
+  renderer = object.__new__(module.HudRenderer)
+  renderer._show_tpms = mode
+  renderer._font_display = object()
+  fake_ui_state.sm = {
+    "carState": SimpleNamespace(tpms=SimpleNamespace(fl=30, fr=32, rl=33, rr=34)),
+  }
+  draws = []
+  monkeypatch.setattr(module, "draw_text_ui_style", lambda *args, **kwargs: draws.append((args, kwargs)))
+  rect = module.rl.Rectangle(10, 50, width, height)
+
+  renderer._draw_tpms(rect)
+
+  assert len(draws) == (8 if mode == 3 else 4)
+  groups = [draws[i:i + 4] for i in range(0, len(draws), 4)]
+  for group in groups:
+    assert [args[0] for args, _ in group] == ["30", "32", "33", "34"]
+    assert group[0][0][4] == module.COLORS.TPMS_LOW
+    assert all(args[4] == module.COLORS.WHITE_220 for args, _ in group[1:])
+    assert all(args[3] == 40 and kw["align"] == "center_bottom" for args, kw in group)
+  if mode in (1, 3):
+    top = groups[0]
+    button_bottom = rect.y + module.UI_CONFIG.border_size + module.UI_CONFIG.button_size
+    # Allow 50px for the scaled 40px font, plus outline.
+    assert min(args[2] + 6 - 50 - kw["border_width"] for args, kw in top) > button_bottom
+    assert top[2][0][2] - top[0][0][2] == 60
+    assert [args[2] for args, _ in top] == [336, 336, 396, 396]
+  if mode in (2, 3):
+    bottom = groups[-1]
+    assert [args[2] for args, _ in bottom] == [rect.y + height - 180] * 2 + [rect.y + height - 55] * 2
+    if mode == 3:
+      assert groups[0][-1][0][2] + 10 < bottom[0][0][2] - 50
 
 
 def test_date_text_formats_only_when_minute_key_changes(hud_module, monkeypatch):
