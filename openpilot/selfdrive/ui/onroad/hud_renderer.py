@@ -1182,6 +1182,25 @@ class HudRenderer(Widget):
       font=self._font_display, border_width=1.0, shadow_offset=4.0, align='center_bottom',
     )
 
+  @staticmethod
+  def _right_fork_preview(cm, sm, now: float) -> bool:
+    # Display only: never publish a signal, change atcType, or admit steering.
+    try:
+      if (not sm.alive["carrotMan"] or not sm.valid["carrotMan"] or
+          not 0 <= now - sm.recv_time["carrotMan"] < .5 or
+          cm.activeCarrot < 2 or cm.xTurnInfo != 4 or cm.atcType != "fork right prepare"):
+        return False
+      speed = float(cm.xPosSpeed)
+      limit = float(cm.nRoadLimitSpeed)
+      distance = float(cm.xDistToTurn)
+      if not all(math.isfinite(v) for v in (speed, limit, distance)) or not 0 < speed <= 200 or not 0 < limit <= 200:
+        return False
+      # Mirror the current fork phase distance in carrot_serv, for preview only.
+      start = 160 + 2 * min(20, max(0, limit - 30)) + 3 * min(50, max(0, limit - 50))
+      return 0 < distance - start <= speed / 3.6
+    except (AttributeError, KeyError, TypeError, ValueError, OverflowError):
+      return False
+
   def _get_turn_info_hud_data(self) -> dict:
     try:
       cm = ui_state.sm["carrotMan"]
@@ -1193,6 +1212,7 @@ class HudRenderer(Widget):
         "n_go_pos_dist": 0,
         "n_go_pos_time": 0,
         "atc_type": "",
+        "right_fork_preview": False,
         "sdi_descr": "",
         "road_name": "",
         "tbt_main_text": "",
@@ -1250,6 +1270,7 @@ class HudRenderer(Widget):
       "n_go_pos_dist": n_go_pos_dist,
       "n_go_pos_time": n_go_pos_time,
       "atc_type": atc_type,
+      "right_fork_preview": self._right_fork_preview(cm, ui_state.sm, time.monotonic()),
       "sdi_descr": sdi_descr,
       "road_name": road_name,
       "tbt_main_text": tbt_main_text,
@@ -1561,6 +1582,8 @@ class HudRenderer(Widget):
 
       if info["atc_type"]:
         fill_color = rl.Color(0, 255, 0, 100) if "prepare" in info["atc_type"] else rl.GREEN
+        if info.get("right_fork_preview", False):
+          fill_color = COLORS.ORANGE_200
         self._draw_round_box(
           bx - 80, by - 90, 160, 230,
           fill_color,
@@ -1600,7 +1623,10 @@ class HudRenderer(Widget):
         border_width=2.0, shadow_offset=4.0, align="left_top", y_offset=0.0,
       )
 
-    draw_row(info["tbt_main_text"], tbt_y - 42, 40, 48, ellipsize=True)
+    main_text = info["tbt_main_text"]
+    if info.get("right_fork_preview", False):
+      main_text = "진입 준비 · " + main_text if main_text else "진입 준비"
+    draw_row(main_text, tbt_y - 42, 40, 48, ellipsize=True)
     draw_row(self._format_eta_text(n_go_pos_time), tbt_y + 22, 50, 55)
     draw_row(self._format_go_pos_distance_text(n_go_pos_dist), tbt_y + 88, 50, 55)
     if info["sdi_descr"]:
