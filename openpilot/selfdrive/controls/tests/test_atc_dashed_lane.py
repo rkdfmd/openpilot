@@ -217,3 +217,27 @@ def test_confirmation_restarts_after_model_gap(drive):
   drive.now += 1.0
   assert drive.step(3) == LCS.preLaneChange
   assert drive.step(5) == LCS.laneChangeStarting
+
+
+def test_right_atc_diagnostics_record_preparation_geometry_and_wait(drive):
+  # Hold a narrow lane long enough to flush the normal geometry filter.
+  drive.nav.atcType = 'fork right prepare'
+  drive.nav.xDistToTurn = 800
+  drive.md.laneLines[3].y = [2.8] * 33
+  drive.md.roadEdges[1].y = [2.8] * 33
+  drive.step(40)
+  assert drive.h.desireLog.startswith('ATC_R:fork right prepare,dist=800')
+  assert 'w=1.00,avg=1.00' in drive.h.desireLog
+  assert 'geom=0,available=0' in drive.h.desireLog
+  assert 'atc=0' in drive.h.desireLog
+  assert drive.h.lane_change_state == LCS.off
+
+  drive.nav.atcType = 'fork right'
+  drive.cs.rightLaneLine = 10
+  assert drive.step(10) == LCS.preLaneChange
+  assert 'geom=0,available=0' in drive.h.desireLog
+  assert 'ready=0' in drive.h.desireLog
+
+  drive.nav.atcType = 'none'
+  drive.step(3)
+  assert not drive.h.desireLog.startswith('ATC_R:')

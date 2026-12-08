@@ -910,6 +910,33 @@ class DesireHelper:
       elif self.lane_change_state == LaneChangeState.laneChangeStarting and atc_lane_change_only:
         self.auto_turn_signal = self.lane_change_direction
         self.auto_turn_signal_lane_change = True
+    # Right-exit diagnostics only: preserve every existing signal and steering gate.
+    # Include preparation frames even before the ATC blinker/FSM becomes active.
+    nav_atc = carrotMan.atcType
+    if nav_atc in ("fork right prepare", "fork right", "fork right canceled",
+                   "atc right", "turn right prepare", "turn right"):
+      r = self.right
+      raw_width = r.lane_width_queue[-1] if r.lane_width_queue else r.lane_width
+      self.desireLog = (
+        f"ATC_R:{nav_atc},dist={getattr(carrotMan, 'xDistToTurn', -1)}, "
+        f"phase={prev_lane_change_state}->{self.lane_change_state}, "
+        f"w={raw_width:.2f},avg={r.lane_width:.2f},dw={r.lane_width_diff:.2f}, "
+        f"edge={r.dist_to_edge:.2f},far={r.dist_to_edge_far:.2f}, "
+        f"counts={r.lane_exist_count.counter}/{r.lane_width_count.counter}/{r.edge_count.counter}, "
+        f"line={r.lane_line_info_raw},fresh={int(line_stamp > 0 and 0 <= atc_now - line_stamp < .35)}, "
+        f"lane={int(r.lane_available)},edgeOK={int(r.edge_available)}, "
+        f"geom={int(r.lane_change_available_geom)},available={int(r.lane_change_available)}, "
+        f"appeared={int(r.lane_appeared)},trigger={int(r.lane_available_trigger)}, "
+        f"bsd={r.bsd_hold_counter},obj={int(r.side_object_detected)}, "
+        f"rearOK={int(getattr(carstate, 'tbtRearInputsAvailable', False))}, "
+        f"rearBlocked={int(getattr(carstate, 'tbtRightRearBlocked', True))}, "
+        f"valid={int(atc_valid)},lat={int(lateral_active)},atc={int(atc_enabled)}, "
+        f"armed={int(self.auto_lane_change_enable)},auto={int(auto_lane_change_trigger)}, "
+        f"dashed={self.atc_dashed_count},ready={int(atc_dashed_ready)}, "
+        f"lamp={int(carstate.rightBlinker)},request={self.auto_turn_signal}"
+      )
+    elif self.desireLog.startswith("ATC_R:"):
+      self.desireLog = ""
     return self.desire
 
   def _update_auto_signal(self, carstate, carrot_man, lateral_active, atc_enabled, atc_st, driver_st, previous,
