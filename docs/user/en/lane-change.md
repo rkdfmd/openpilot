@@ -1,5 +1,7 @@
 # Understanding Lane Changes
 
+Open **General ATC** and **Stock Navi ATC** from **ATC · Auto Turn** on the first settings screen. Ordinary lane-change torque, delay, lane-line and BSD settings remain under **Driving → Steering → Lane Change**. Moving the menus does not change saved values or defaults.
+
 ATC can use Mapbox routes and turn instructions together with Waze speed limits and camera alerts. A connected Carrot navigator takes priority for speed and route guidance, even when its route is empty. If Mapbox instructions become unavailable, their ATC turn guidance is cleared while Waze speed information remains available.
 
 [한국어](../ko/lane-change.md)
@@ -98,7 +100,7 @@ While a right ATC lane change is waiting, white/blue ordinary dashed lines and c
 
 This automatic recheck retains torque confirmation with `LaneChangeNeedTorque=1`, manual confirmation for left ATC, and repeat confirmation for driver-operated blinkers. It requires valid rear BSD inputs with no warning even when BSD-ignore is selected, plus the current/projected three-second 5m front-gap check over the entire right-target list. Vehicles without lane-type or BSD inputs do not use this dashed-line recheck.
 
-The lane-change announcement plays once when an ATC lane change actually starts, including each subsequent lane, instead of at the navigation preparation transition. Navigation countdown waits for the sentence to finish once; vehicle alerts, including urgent warnings, can still interrupt immediately.
+The lane-change announcement plays once when an ATC lane change actually starts, including each subsequent lane, instead of at the navigation preparation transition. Navigation countdown waits for the sentence to finish once; vehicle alerts, including urgent warnings, can still interrupt immediately. This announcement does not play for a lane change initiated by the driver's ordinary turn signal, even when navigation points in the same direction.
 
 | Participant | Responsibility | Not responsible for |
 |---|---|---|

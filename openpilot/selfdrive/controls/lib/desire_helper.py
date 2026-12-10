@@ -67,6 +67,7 @@ class DesireHelper:
     # modeld from CarParams) takes lamp ownership for it; every other car keeps the previous lamp interpretation.
     self.kick_supported = kick_supported
     self.tbt_lane_signal = False
+    self.tbt_lane_input = False
     self.bluetooth_lane_signal = BLINKER_NONE
     self.manual_indicator_minimum = 0.
     self.frame = 0
@@ -98,6 +99,7 @@ class DesireHelper:
     self.carrot_cmd_index_last = 0
     self.atc_type = ""
     self.atc_active = 0  # 0: 없음, 1: ATC 동작, 2: 충돌
+    self.atc_lane_change = False
     self.atcPreLaneChange = False
     self.vehicleNaviAtcSeparateSettings = False
     self.vehicleNaviAtcPreLaneChange = False
@@ -211,6 +213,7 @@ class DesireHelper:
   # blinkers/ATC (원본 로직 유지, side 계산은 별개)
   # ─────────────────────────────────────────────
   def _update_driver_blinker(self, carstate, *, valid=True):
+    self.tbt_lane_input = False
     lamps = carstate.leftBlinker * 1 + carstate.rightBlinker * 2
     st = self.boundary_indicator.filter_lamp(lamps)
     if self.tesla_auto_signals or self.kick_supported and self.boundary_indicator.blocked:
@@ -256,6 +259,7 @@ class DesireHelper:
         (self.bluetooth_lane_signal or not carstate.steeringPressed) and not getattr(carstate, 'blinkerLever', 0) and
         getattr(carstate, 'turnSignalDriverValid', False) and getattr(carstate, 'turnSignalDriverDirection', 0) == 0):
       st = requested
+      self.tbt_lane_input = bool(self.tbt_lane_signal and not self.bluetooth_lane_signal)
     changed = st != self.driver_blinker_state
     self.driver_blinker_state = st
 
@@ -1102,6 +1106,16 @@ class DesireHelper:
     # preLaneChange is deliberately excluded: indicate only actual lane changes.
     turning = self.desire in (log.Desire.turnLeft, log.Desire.turnRight)
     changing = self.lane_change_state in (LaneChangeState.laneChangeStarting, LaneChangeState.laneChangeFinishing)
+    # Record the initiator once. A matching route or releasing the driver's
+    # lever during a manual change must not turn it into an ATC announcement.
+    if not changing:
+      self.atc_lane_change = False
+    elif prev_lane_change_state not in (LaneChangeState.laneChangeStarting, LaneChangeState.laneChangeFinishing):
+      self.atc_lane_change = bool(
+        not assistant_direction and not self._auto_app_direction and self.carrot_lane_change_count == 0 and
+        ((atc_enabled and not driver_enabled and (atc_lane_change_only or self.atc_pre_lane_move)) or
+         (self.tbt_lane_input and driver_enabled and not physical_stalk_press))
+      )
     continuing = changing if self.auto_turn_signal_lane_change else turning
     if not continuing or self.lane_change_direction != self.auto_turn_signal:
       self.auto_turn_signal = LaneChangeDirection.none
@@ -1112,33 +1126,6 @@ class DesireHelper:
       elif self.lane_change_state == LaneChangeState.laneChangeStarting and (atc_lane_change_only or city_direction):
         self.auto_turn_signal = self.lane_change_direction
         self.auto_turn_signal_lane_change = True
-    # Right-exit diagnostics only: preserve every existing signal and steering gate.
-    # Include preparation frames even before the ATC blinker/FSM becomes active.
-    nav_atc = carrotMan.atcType
-    if nav_atc in ("fork right prepare", "fork right", "fork right canceled",
-                   "atc right", "turn right prepare", "turn right"):
-      r = self.right
-      raw_width = r.lane_width_queue[-1] if r.lane_width_queue else r.lane_width
-      self.desireLog = (
-        f"ATC_R:{nav_atc},dist={getattr(carrotMan, 'xDistToTurn', -1)}, "
-        f"phase={prev_lane_change_state}->{self.lane_change_state}, "
-        f"w={raw_width:.2f},avg={r.lane_width:.2f},dw={r.lane_width_diff:.2f}, "
-        f"edge={r.dist_to_edge:.2f},far={r.dist_to_edge_far:.2f}, "
-        f"counts={r.lane_exist_count.counter}/{r.lane_width_count.counter}/{r.edge_count.counter}, "
-        f"line={r.lane_line_info_raw},fresh={int(line_stamp > 0 and 0 <= atc_now - line_stamp < .35)}, "
-        f"lane={int(r.lane_available)},edgeOK={int(r.edge_available)}, "
-        f"geom={int(r.lane_change_available_geom)},available={int(r.lane_change_available)}, "
-        f"appeared={int(r.lane_appeared)},trigger={int(r.lane_available_trigger)}, "
-        f"bsd={r.bsd_hold_counter},obj={int(r.side_object_detected)}, "
-        f"rearOK={int(getattr(carstate, 'tbtRearInputsAvailable', False))}, "
-        f"rearBlocked={int(getattr(carstate, 'tbtRightRearBlocked', True))}, "
-        f"valid={int(atc_valid)},lat={int(lateral_active)},atc={int(atc_enabled)}, "
-        f"armed={int(self.auto_lane_change_enable)},auto={int(auto_lane_change_trigger)}, "
-        f"dashed={self.atc_dashed_count},ready={int(atc_dashed_ready)}, "
-        f"lamp={int(carstate.rightBlinker)},request={self.auto_turn_signal}"
-      )
-    elif self.desireLog.startswith("ATC_R:"):
-      self.desireLog = ""
     return self.desire
 
   def _update_auto_signal(self, carstate, carrot_man, lateral_active, atc_enabled, atc_st, driver_st, previous,
