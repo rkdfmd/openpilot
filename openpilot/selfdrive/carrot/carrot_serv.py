@@ -378,12 +378,13 @@ class CarrotServ:
     self.autoTurnMapChange = self.params.get_int("AutoTurnMapChange")
     self.autoTurnControl = self.params.get_int("AutoTurnControl")
     self.autoTurnControlTurnEnd = self.params.get_int("AutoTurnControlTurnEnd")
-    self.autoTurnDistOffset = min(30, max(0, self._get_int_param("AutoTurnDistOffset", 20)))
+    self.autoTurnDistOffset = min(30, max(0, self._get_int_param("AutoTurnDistOffset", 0)))
     self.vehicleNaviAtcSeparateSettings = self._get_bool_param("VehicleNaviAtcSeparateSettings", False)
     self.vehicleNaviAtcMode = self._get_int_param("VehicleNaviAtcMode", 0)
     self.vehicleNaviAtcTurnSpeed = self._get_int_param("VehicleNaviAtcTurnSpeed", 20)
     self.vehicleNaviAtcHighwaySpeed = min(120, max(0, self._get_int_param("VehicleNaviAtcHighwaySpeed", 0)))
     self.vehicleNaviAtcTurnEnd = self._get_int_param("VehicleNaviAtcTurnEnd", 6)
+    self.vehicleNaviAtcDistOffset = min(30, max(0, self._get_int_param("VehicleNaviAtcDistOffset", 0)))
     self.vehicleNaviAtcMapChange = self._get_bool_param("VehicleNaviAtcMapChange", False)
     #self.autoNaviSpeedDecelRate = float(self.params.get_int("AutoNaviSpeedDecelRate")) * 0.01
     self.autoCurveSpeedLowerLimit = int(self.params.get("AutoCurveSpeedLowerLimit"))
@@ -1650,8 +1651,11 @@ class CarrotServ:
     return latch[2]
 
   def _atc_offset_dist(self, dist, turn_info):
-    """Distance to a guided turn, shortened by AutoTurnDistOffset so ATC acts that many metres earlier."""
-    offset = getattr(self, "autoTurnDistOffset", 0)
+    """Distance to a guided turn, shortened by the ATC distance offset so ATC acts that many metres earlier."""
+    if self._use_vehicle_navi_atc_settings():
+      offset = getattr(self, "vehicleNaviAtcDistOffset", 0)
+    else:
+      offset = getattr(self, "autoTurnDistOffset", 0)
     if offset <= 0 or turn_info is None or turn_info <= 0:
       return dist
     return dist - offset

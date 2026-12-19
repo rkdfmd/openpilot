@@ -179,6 +179,8 @@ class DesireHelper:
       self.laneChangeBsd = self.params.get_int("LaneChangeBsd")
       self.laneLineCheck = self.params.get_int("LaneLineCheck")
       self.atcDistOffset = min(30, max(0, self.params.get_int("AutoTurnDistOffset")))
+      self.vehicleNaviAtcDistOffset = min(30, max(0, self.params.get_int("VehicleNaviAtcDistOffset")))
+      self.vehicleNaviAtcSeparateSettings = self.params.get_bool("VehicleNaviAtcSeparateSettings")
       self.laneChangeDelay = self.params.get_float("LaneChangeDelay") * 0.1
       self.blinkerLatchedTurn = self.params.get_int("BlinkerLatchedTurn") * CV.KPH_TO_MS
       self.laneChangeLeverWait = self.params.get_bool("LaneChangeLeverWait")
@@ -333,8 +335,12 @@ class DesireHelper:
     if not self._controlled_access_road(cs):
       return False
     side = 2 if "right" in nav.atcType else 1
-    # Stock exit points are measured positions: compare them with the navigation distance before AutoTurnDistOffset.
-    offset = getattr(self, "atcDistOffset", 0) if getattr(nav, "xTurnInfo", 0) > 0 else 0
+    # Stock exit points are measured positions: compare them with the navigation distance before the ATC offset.
+    if getattr(nav, "vehicleNaviAtcActive", False) and getattr(self, "vehicleNaviAtcSeparateSettings", False):
+      offset = getattr(self, "vehicleNaviAtcDistOffset", 0)
+    else:
+      offset = getattr(self, "atcDistOffset", 0)
+    offset = offset if getattr(nav, "xTurnInfo", 0) > 0 else 0
     xd = float(nav.xDistToTurn) + offset
     zones = self._earlier_exit_zones(list(getattr(cs, "vehicleNaviExitPoints", None) or []), xd, side)
     if zones is None:
