@@ -378,11 +378,13 @@ class CarrotServ:
     self.autoTurnMapChange = self.params.get_int("AutoTurnMapChange")
     self.autoTurnControl = self.params.get_int("AutoTurnControl")
     self.autoTurnControlTurnEnd = self.params.get_int("AutoTurnControlTurnEnd")
+    self.autoTurnDistOffset = min(30, max(0, self._get_int_param("AutoTurnDistOffset", 0)))
     self.vehicleNaviAtcSeparateSettings = self._get_bool_param("VehicleNaviAtcSeparateSettings", False)
     self.vehicleNaviAtcMode = self._get_int_param("VehicleNaviAtcMode", 0)
     self.vehicleNaviAtcTurnSpeed = self._get_int_param("VehicleNaviAtcTurnSpeed", 20)
     self.vehicleNaviAtcHighwaySpeed = min(120, max(0, self._get_int_param("VehicleNaviAtcHighwaySpeed", 0)))
     self.vehicleNaviAtcTurnEnd = self._get_int_param("VehicleNaviAtcTurnEnd", 6)
+    self.vehicleNaviAtcDistOffset = min(30, max(0, self._get_int_param("VehicleNaviAtcDistOffset", 0)))
     self.vehicleNaviAtcMapChange = self._get_bool_param("VehicleNaviAtcMapChange", False)
     #self.autoNaviSpeedDecelRate = float(self.params.get_int("AutoNaviSpeedDecelRate")) * 0.01
     self.autoCurveSpeedLowerLimit = int(self.params.get("AutoCurveSpeedLowerLimit"))
@@ -1648,6 +1650,16 @@ class CarrotServ:
       latch[2] = True
     return latch[2]
 
+  def _atc_offset_dist(self, dist, turn_info):
+    """Distance to a guided turn, shortened by the ATC distance offset so ATC acts that many metres earlier."""
+    if self._use_vehicle_navi_atc_settings():
+      offset = getattr(self, "vehicleNaviAtcDistOffset", 0)
+    else:
+      offset = getattr(self, "autoTurnDistOffset", 0)
+    if offset <= 0 or turn_info is None or turn_info <= 0:
+      return dist
+    return dist - offset
+
   def update_auto_turn(self, v_ego_kph, sm, x_turn_info, x_dist_to_turn, check_steer=False, *, highway=False,
                        controlled_access=None):
     use_stock_settings = self._use_vehicle_navi_atc_settings()
@@ -1707,20 +1719,22 @@ class CarrotServ:
     default_mapping = {"type": "none", "speed": 0, "dist": 0, "start": 1000}
 
     mapping = turn_info_mapping.get(x_turn_info, default_mapping)
+    # Stage and braking timing use the offset distance; measured stock positions above keep the raw distance.
+    x_timing_dist = self._atc_offset_dist(x_dist_to_turn, x_turn_info)
 
     atc_type = mapping["type"]
     atc_speed = mapping["speed"]
     atc_dist = mapping["dist"]
     atc_start_dist = mapping["start"]
 
-    if x_dist_to_turn > atc_start_dist:
+    if x_timing_dist > atc_start_dist:
       atc_type += " prepare"
       if check_steer:
         self.atc_activate_count = min(0, self.atc_activate_count - 1)
     else:
       if check_steer:
         self.atc_activate_count = max(0, self.atc_activate_count + 1)
-      if atc_type in ["turn left", "turn right"] and x_dist_to_turn > start_turn_dist:
+      if atc_type in ["turn left", "turn right"] and x_timing_dist > start_turn_dist:
         atc_type = "atc left" if atc_type == "turn left" else "atc right"
 
     if map_change > 0 and check_steer:
@@ -1736,7 +1750,7 @@ class CarrotServ:
         self.carrotArg = "ROAD";
 
     if check_steer:
-      if 0 <= x_dist_to_turn < atc_start_dist and atc_type in ["fork left", "fork right"]:
+      if 0 <= x_timing_dist < atc_start_dist and atc_type in ["fork left", "fork right"]:
         if not self.atc_paused:
           steering_pressed = sm["carState"].steeringPressed
           steering_torque = sm["carState"].steeringTorque
@@ -1755,7 +1769,7 @@ class CarrotServ:
     if atc_speed > 0 and x_dist_to_turn > 0 and not (check_steer and self.atc_paused) and not keep_mainline:
       decel = self.autoNaviSpeedDecelRate
       safe_sec = 2.0
-      approach_dist = x_dist_to_turn - atc_dist
+      approach_dist = x_timing_dist - atc_dist
       if (check_steer and ramp_fork_speed is not None and
           self._atc_confirmed_exit_taper(sm["carState"], x_turn_info, x_dist_to_turn)):
         # The TBT point is after the exit lane opens. Allow for the speed
@@ -2096,6 +2110,7 @@ class CarrotServ:
     # Stock navi also knows when the car is on an IC/JC ramp (LinkClass 2/3), where forks carry ramp speed signs.
     atc_controlled_access = bool(atc_highway or (self.vehicle_navi_tbt_active and sm.valid['carState'] and
                                                  getattr(CS, "vehicleNaviCurveRoadAllowed", False)))
+    atc_dist_to_turn = self._atc_offset_dist(self.xDistToTurn, self.xTurnInfo)
     atc_desired, self.atcType, self.atcSpeed, self.atcDist = self.update_auto_turn(
       v_ego * 3.6, sm, self.xTurnInfo, self.xDistToTurn, True, highway=atc_highway,
       controlled_access=atc_controlled_access)
@@ -2152,7 +2167,7 @@ class CarrotServ:
 
     route_speed = max(route_speed * self.mapTurnSpeedFactor, self.autoCurveSpeedLowerLimit)
     if self.turnSpeedControlMode == 2:
-      if -500 < self.xDistToTurn < 500:
+      if -500 < atc_dist_to_turn < 500:
         speed_n_sources.append((route_speed, "route"))
     elif self.turnSpeedControlMode in [3, 4]:
       speed_n_sources.append((route_speed, "route"))
@@ -2177,7 +2192,7 @@ class CarrotServ:
         speed_countdown_distance, self.speed_countdown_distance_last, self.left_spd_sec, v_ego,
       )
       left_tbt_sec, self.turn_countdown_distance_last, turn_countdown_rearmed = self._countdown_channel(
-        self.xDistToTurn, self.turn_countdown_distance_last, self.left_tbt_sec, v_ego,
+        atc_dist_to_turn, self.turn_countdown_distance_last, self.left_tbt_sec, v_ego,
       )
     else:
       self.speed_countdown_distance_last = 0.0
@@ -2201,7 +2216,7 @@ class CarrotServ:
     msg.carrotMan.xSpdDist = int(self.xSpdDist)
     msg.carrotMan.xSpdCountDown = int(left_spd_sec)
     msg.carrotMan.xTurnInfo = int(self.xTurnInfo)
-    msg.carrotMan.xDistToTurn = int(self.xDistToTurn)
+    msg.carrotMan.xDistToTurn = int(atc_dist_to_turn)
     msg.carrotMan.xTurnCountDown = int(left_tbt_sec)
     msg.carrotMan.atcType = self.atcType
     msg.carrotMan.vehicleNaviAtcActive = self.vehicle_navi_tbt_active
