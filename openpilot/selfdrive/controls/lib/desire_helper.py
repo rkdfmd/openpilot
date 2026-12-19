@@ -178,6 +178,7 @@ class DesireHelper:
       self.laneChangeNeedTorque = self.params.get_int("LaneChangeNeedTorque")
       self.laneChangeBsd = self.params.get_int("LaneChangeBsd")
       self.laneLineCheck = self.params.get_int("LaneLineCheck")
+      self.atcDistOffset = min(30, max(0, self.params.get_int("AutoTurnDistOffset")))
       self.laneChangeDelay = self.params.get_float("LaneChangeDelay") * 0.1
       self.blinkerLatchedTurn = self.params.get_int("BlinkerLatchedTurn") * CV.KPH_TO_MS
       self.laneChangeLeverWait = self.params.get_bool("LaneChangeLeverWait")
@@ -332,11 +333,14 @@ class DesireHelper:
     if not self._controlled_access_road(cs):
       return False
     side = 2 if "right" in nav.atcType else 1
-    zones = self._earlier_exit_zones(list(getattr(cs, "vehicleNaviExitPoints", None) or []), float(nav.xDistToTurn), side)
+    # Stock exit points are measured positions: compare them with the navigation distance before AutoTurnDistOffset.
+    offset = getattr(self, "atcDistOffset", 0) if getattr(nav, "xTurnInfo", 0) > 0 else 0
+    xd = float(nav.xDistToTurn) + offset
+    zones = self._earlier_exit_zones(list(getattr(cs, "vehicleNaviExitPoints", None) or []), xd, side)
     if zones is None:
       # No stock stub/taper positions: legacy pointer heuristic.
       blocked = (cs.vehicleNaviJunctionType == 1 and cs.vehicleNaviJunctionSide in (0, side) and
-                 0 <= cs.vehicleNaviJunctionDistance <= 250 and nav.xDistToTurn - cs.vehicleNaviJunctionDistance > 100)
+                 0 <= cs.vehicleNaviJunctionDistance <= 250 and xd - cs.vehicleNaviJunctionDistance > 100)
     else:
       blocked = any(start <= 0.0 <= end for start, end in zones)
     return blocked and self._into_exit_lane(cs, side)

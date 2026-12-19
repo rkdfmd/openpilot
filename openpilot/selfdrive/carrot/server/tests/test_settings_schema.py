@@ -508,10 +508,10 @@ def test_atc_is_directly_accessible_and_stock_settings_source_is_first(settings)
   assert lane_change["items"] == ["LaneChangeNeedTorque", "LaneChangeDelay", "LaneChangeBsd", "LaneLineCheck"]
   assert set(general["sections"][0]["items"]) == {
     "AutoTurnControl", "AutoTurnControlRightLaneChange", "AutoTurnControlSpeedTurn", "AutoTurnControlTurnEnd",
-    "AutoTurnMapChange",
+    "AutoTurnDistOffset", "AutoTurnMapChange",
   }
   assert by_name["AutoTurnControlRightLaneChange"]["detail_parent"] == "AutoTurnControl"
-  assert (general["count"], stock["count"]) == (4, 9)
+  assert (general["count"], stock["count"]) == (5, 9)
   assert "UseHiPass" in tbt["items"]
   assert "UseHiPass" not in lane_change["items"]
   assert by_name["UseHiPass"]["default"] == 0

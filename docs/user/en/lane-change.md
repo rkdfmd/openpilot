@@ -6,6 +6,8 @@ ATC can use Mapbox routes and turn instructions together with Waze speed limits 
 
 When the driver steers against an ATC lane change, the system cancels both the lane change and the automatic indicator request. The vehicle may finish flashing briefly.
 
+`AutoTurnDistOffset` (ATC: Distance Offset) treats the remaining distance to a turn as shorter by the selected amount. The default is 20m, adjustable from 0 to 30m in 5m steps; 0 disables it. It applies to both external and stock navigation guidance, so slowing, lane changes, turn steering and countdowns start that much earlier. The on-screen turn distance is shortened by the same amount. Stock-navigation exit and fork position comparisons keep the uncorrected distance. Navigation distance errors vary by vehicle and road, so adjust it while checking actual driving.
+
 [한국어](../ko/lane-change.md)
 
 [View the Wiki guide](https://github.com/ajouatom/openpilot/wiki/Guide-Lane-Change)

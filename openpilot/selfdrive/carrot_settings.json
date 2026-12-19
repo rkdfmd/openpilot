@@ -17,6 +17,7 @@
             "AutoTurnControlRightLaneChange",
             "AutoTurnControlSpeedTurn",
             "AutoTurnControlTurnEnd",
+            "AutoTurnDistOffset",
             "AutoTurnMapChange"
           ]
         },
@@ -1778,6 +1779,23 @@
       "max": 30,
       "default": 6,
       "unit": 1
+    },
+    {
+      "group": "조향일반",
+      "name": "AutoTurnDistOffset",
+      "title": "ATC: 거리 보정(20m)",
+      "descr": "회전 지점까지 남은 거리를 설정값만큼 짧게 봄.\n감속·차로변경·회전 조향·안내가 그만큼 일찍 시작함. 0은 보정 없음.",
+      "egroup": "LATSET",
+      "etitle": "ATC: Distance Offset(20m)",
+      "edescr": "Treats the remaining distance to the turn as shorter by this amount.\nSlowing, lane changes, turn steering and countdowns start that much earlier. 0 disables it.",
+      "cgroup": "转向设置",
+      "ctitle": "ATC: 距离补偿(20m)",
+      "cdescr": "将到转弯点的剩余距离视为缩短该值。\n减速、变道、转向和倒计时相应提前开始。0 为不补偿。",
+      "min": 0,
+      "max": 30,
+      "default": 20,
+      "unit": 5,
+      "display_unit": "distanceM"
     },
     {
       "group": "순정 내비 (vNAVI)",
