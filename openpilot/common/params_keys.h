@@ -245,6 +245,12 @@ inline static std::unordered_map<std::string, ParamKeyAttributes> keys = {
     {"AutoTurnControlSpeedTurn", {PERSISTENT, INT, "20"}},
     {"AutoTurnControlTurnEnd", {PERSISTENT, INT, "6"}},
     {"AutoTurnDistOffset", {PERSISTENT, INT, "0"}},
+    {"AutoOvertake", {PERSISTENT, BOOL, "0"}},
+    {"AutoOvertakeSpeedDiff", {PERSISTENT, INT, "5"}},
+    {"AutoOvertakeTime", {PERSISTENT, INT, "5"}},
+    {"AutoOvertakeBoost", {PERSISTENT, INT, "10"}},
+    {"AutoOvertakeReturnDelay", {PERSISTENT, INT, "3"}},
+    {"AutoOvertakeEnforcement", {PERSISTENT, INT, "0"}},
     {"AutoTurnMapChange", {PERSISTENT, INT, "0"}},
     {"UseHiPass", {PERSISTENT, BOOL, "0"}},
 

@@ -1,0 +1,271 @@
+"""AutoOvertake decision logic: start gates, sequence, aborts and set-speed restoration."""
+from dataclasses import replace
+
+from openpilot.selfdrive.carrot.auto_overtake import (
+  AutoOvertake, OvertakeInput, IDLE, CHANGE_LEFT, PASSING, CHANGE_RIGHT,
+  LC_OFF, LC_PRE, LC_STARTING, LC_FINISHING, ONCOMING_LOCKOUT_S,
+)
+
+DT = 0.05
+KPH = 1 / 3.6
+
+
+def eligible(now=0.0, **kw):
+  """Motorway, lane 2 of 3, white dashed lines, slow lead holding us 10 km/h below a 100 km/h set speed."""
+  values = {
+    "now": now, "active": True, "v_ego": 90 * KPH, "v_cruise_kph": 100.0, "highway": True, "lane": 2, "lane_count": 3,
+    "left_line_raw": 10, "right_line_raw": 10, "left_lane_prob": 0.9, "left_bsd": False, "right_bsd": False,
+    "lead_status": True, "lead_d": 35.0, "lead_v": 88 * KPH, "radar_ok": True,
+  }
+  values.update(kw)
+  return OvertakeInput(**values)
+
+
+def make(enforcement_mode=0, boost=10):
+  ao = AutoOvertake()
+  ao.set_params(True, 5, 5, boost, 3, enforcement_mode)
+  return ao
+
+
+def run(ao, inp, seconds):
+  """Step a constant input; returns the last output and every speed command issued."""
+  speeds, out = [], None
+  for _ in range(int(round(seconds / DT))):
+    inp = replace(inp, now=inp.now + DT)
+    out = ao.update(inp)
+    if out.speed_kph is not None:
+      speeds.append(out.speed_kph)
+  return out, speeds, inp
+
+
+def start_overtake(ao):
+  out, _, inp = run(ao, eligible(), 5.2)
+  assert out.lane == "LEFT" and ao.state == CHANGE_LEFT
+  return inp
+
+
+def boost(ao, inp):
+  """Run until the boost command, then reflect it in the set speed as cruise.py does."""
+  out, speeds, inp = run(ao, inp, 0.5)
+  assert speeds == [110]
+  return replace(inp, v_cruise_kph=110.0)
+
+
+def complete_change(ao, inp, direction):
+  for state, seconds in ((LC_PRE, 0.5), (LC_STARTING, 2.0), (LC_FINISHING, 0.3)):
+    out, _, inp = run(ao, replace(inp, lc_state=state, lc_dir=direction), seconds)
+  return out, replace(inp, lc_state=LC_OFF, lc_dir="none")
+
+
+def test_full_overtake_boosts_returns_and_restores():
+  ao = make()
+  inp = start_overtake(ao)
+  out, inp = complete_change(ao, inp, "left")
+  assert ao.state == PASSING and out.lane == "NONE"
+
+  # Boost once, at least 0.5 s after releasing the lane request.
+  inp = boost(ao, replace(inp, lead_status=False, right_leads=((30.0, -3.0),)))
+
+  # The passed car runs alongside (right BSD on), then falls behind.
+  out, _, inp = run(ao, replace(inp, right_leads=((5.0, -3.0),), right_bsd=True), 2.0)
+  assert ao.state == PASSING and out.lane == "NONE"
+  inp = replace(inp, right_leads=(), right_bsd=False)
+  out, _, inp = run(ao, inp, 2.8)
+  assert out.lane == "NONE"  # return delay 3 s
+  out, _, inp = run(ao, inp, 0.4)
+  assert ao.state == CHANGE_RIGHT and out.lane == "RIGHT"
+
+  out, inp = complete_change(ao, inp, "right")
+  assert ao.state == IDLE and out.lane == "NONE"
+  out, speeds, inp = run(ao, inp, 1.0)
+  assert speeds == [100]
+
+
+def test_yellow_solid_or_unknown_left_line_never_starts():
+  for raw in (20, 21, 25, 11, 1, 0, -1):
+    ao = make()
+    out, _, _ = run(ao, eligible(left_line_raw=raw), 10.0)
+    assert out.lane == "NONE" and ao.state == IDLE, raw
+
+
+def test_blue_and_inner_dashed_lines_start():
+  for raw in (15, 30, 35):
+    ao = make()
+    out, _, _ = run(ao, eligible(left_line_raw=raw), 5.2)
+    assert out.lane == "LEFT", raw
+
+
+def test_single_or_unknown_lane_position_never_starts():
+  for lane, count in ((1, 3), (1, 1), (0, 0), (2, 0), (3, 2), (2, 15)):
+    ao = make()
+    out, _, _ = run(ao, eligible(lane=lane, lane_count=count), 10.0)
+    assert out.lane == "NONE", (lane, count)
+
+
+def test_requires_motorway_speed_and_slow_lead():
+  cases = (
+    {"highway": False}, {"v_ego": 55 * KPH, "lead_v": 50 * KPH}, {"lead_status": False},
+    {"v_ego": 97 * KPH}, {"lead_d": 150.0}, {"exit_near": True}, {"left_bsd": True},
+    {"blinker_on": True}, {"active": False}, {"radar_ok": False}, {"left_lane_prob": 0.2},
+    {"left_leads": ((25.0, -2.0),)},  # left lane equally slow ahead
+    {"left_leads": ((10.0, 5.0),)},   # too close in the left lane
+  )
+  for kw in cases:
+    ao = make()
+    out, _, _ = run(ao, eligible(**kw), 10.0)
+    assert out.lane == "NONE", kw
+
+
+def test_condition_must_hold_for_the_whole_sustain_time():
+  ao = make()
+  out, _, inp = run(ao, eligible(), 4.0)
+  out, _, inp = run(ao, replace(inp, lead_status=False), 0.1)
+  out, _, inp = run(ao, replace(inp, lead_status=True), 4.5)
+  assert out.lane == "NONE"
+  out, _, inp = run(ao, inp, 0.7)
+  assert out.lane == "LEFT"
+
+
+def test_oncoming_traffic_on_the_left_locks_out():
+  ao = make()
+  # A car approaching at 100 km/h absolute in the left lane.
+  out, _, inp = run(ao, eligible(left_leads=((80.0, -(90 + 100) * KPH),)), 1.0)
+  assert out.lane == "NONE"
+  out, _, inp = run(ao, replace(inp, left_leads=()), ONCOMING_LOCKOUT_S - 5.0)
+  assert out.lane == "NONE"
+  out, _, inp = run(ao, inp, 10.5)
+  assert out.lane == "LEFT"
+
+
+def test_enforcement_modes():
+  ao = make(enforcement_mode=0)
+  out, _, _ = run(ao, eligible(enforcement=True), 10.0)
+  assert out.lane == "NONE"
+
+  for mode, expected in ((1, []), (2, [110])):
+    ao = make(enforcement_mode=mode)
+    out, _, inp = run(ao, eligible(enforcement=True), 5.2)
+    assert out.lane == "LEFT", mode
+    out, inp = complete_change(ao, inp, "left")
+    out, speeds, inp = run(ao, inp, 1.0)
+    assert speeds == expected, mode
+
+
+def test_entering_enforcement_zone_drops_the_boost():
+  ao = make(enforcement_mode=0)
+  inp = start_overtake(ao)
+  out, inp = complete_change(ao, inp, "left")
+  inp = boost(ao, replace(inp, lead_status=False))
+  out, speeds, inp = run(ao, replace(inp, enforcement=True), 1.5)
+  assert speeds == [100] and ao.state == PASSING
+
+
+def test_cancelled_left_change_aborts_without_boost():
+  ao = make()
+  inp = start_overtake(ao)
+  out, _, inp = run(ao, replace(inp, lc_state=LC_STARTING, lc_dir="left"), 1.0)
+  out, speeds, inp = run(ao, replace(inp, lc_state=LC_OFF, lc_dir="none"), 1.0)
+  assert ao.state == IDLE and out.lane == "NONE" and speeds == []
+  out, _, inp = run(ao, inp, 30.0)
+  assert out.lane == "NONE"  # abort cooldown
+
+
+def test_request_cancelled_before_start_and_start_timeout():
+  ao = make()
+  inp = start_overtake(ao)
+  out, _, inp = run(ao, replace(inp, lc_state=LC_PRE, lc_dir="left"), 0.5)
+  out, _, inp = run(ao, replace(inp, lc_state=LC_OFF, lc_dir="none"), 0.2)
+  assert ao.state == IDLE and out.lane == "NONE"
+
+  ao = make()
+  inp = start_overtake(ao)
+  out, _, inp = run(ao, replace(inp, lc_state=LC_PRE, lc_dir="left"), 7.5)
+  assert out.lane == "LEFT"
+  out, _, inp = run(ao, inp, 1.0)
+  assert ao.state == IDLE and out.lane == "NONE"
+
+
+def test_left_line_turning_yellow_before_start_aborts():
+  ao = make()
+  inp = start_overtake(ao)
+  out, _, inp = run(ao, replace(inp, lc_state=LC_PRE, lc_dir="left", left_line_raw=20), 0.2)
+  assert ao.state == IDLE and out.lane == "NONE"
+
+
+def test_driver_brake_while_passing_restores_set_speed():
+  ao = make()
+  inp = start_overtake(ao)
+  out, inp = complete_change(ao, inp, "left")
+  inp = boost(ao, replace(inp, lead_status=False))
+  inp = replace(inp, brake_pressed=True, active=False)
+  out, speeds, inp = run(ao, inp, 1.5)
+  assert ao.state == IDLE and speeds == [100]
+
+
+def test_driver_set_speed_change_is_kept():
+  ao = make()
+  inp = start_overtake(ao)
+  out, inp = complete_change(ao, inp, "left")
+  inp = boost(ao, replace(inp, lead_status=False))
+  out, _, inp = run(ao, inp, 1.5)
+  inp = replace(inp, v_cruise_kph=120.0, active=False)
+  out, speeds, inp = run(ao, inp, 2.0)
+  assert ao.state == IDLE and speeds == []
+
+
+def test_no_automatic_return_over_solid_line_then_timeout():
+  ao = make()
+  inp = start_overtake(ao)
+  out, inp = complete_change(ao, inp, "left")
+  inp = boost(ao, replace(inp, lead_status=False, right_line_raw=11))
+  out, _, inp = run(ao, replace(inp, right_bsd=True), 2.0)
+  out, speeds, inp = run(ao, replace(inp, right_bsd=False), 40.0)
+  assert ao.state == IDLE and out.lane == "NONE"  # stays in lane, driver decides
+  assert speeds[-1:] == [100]
+
+
+def test_radar_track_alongside_counts_as_passed():
+  ao = make(boost=0)
+  inp = start_overtake(ao)
+  out, inp = complete_change(ao, inp, "left")
+  inp = replace(inp, lead_status=False)
+  for d in (30.0, 20.0, 10.0, 6.0):
+    out, _, inp = run(ao, replace(inp, right_leads=((d, -3.0),)), 0.5)
+  assert ao.state == PASSING
+  out, _, inp = run(ao, replace(inp, right_leads=()), 3.2)
+  assert ao.state == CHANGE_RIGHT and out.lane == "RIGHT"
+
+
+def test_slow_car_ahead_on_the_right_holds_the_return():
+  ao = make(boost=0)
+  inp = start_overtake(ao)
+  out, inp = complete_change(ao, inp, "left")
+  inp = replace(inp, lead_status=False)
+  out, _, inp = run(ao, replace(inp, right_bsd=True), 1.0)
+  out, _, inp = run(ao, replace(inp, right_bsd=False, right_leads=((35.0, -4.0),)), 10.0)
+  assert ao.state == PASSING and out.lane == "NONE"
+
+
+def test_disabling_mid_maneuver_releases_the_request():
+  ao = make()
+  inp = start_overtake(ao)
+  ao.set_params(False, 5, 5, 10, 3, 0)
+  out = ao.update(replace(inp, now=inp.now + DT))
+  assert ao.state == IDLE and out.lane == "NONE"
+
+
+def test_foreign_command_slot_write_aborts():
+  ao = make()
+  inp = start_overtake(ao)
+  out, _, inp = run(ao, replace(inp, slot_owned=False, slot_quiet=False), 0.1)
+  assert ao.state == IDLE and out.lane == "NONE"
+
+
+def test_boost_that_never_took_effect_is_not_restored():
+  ao = make()
+  inp = start_overtake(ao)
+  out, inp = complete_change(ao, inp, "left")
+  out, speeds, inp = run(ao, replace(inp, lead_status=False), 0.5)
+  assert speeds == [110]
+  out, speeds, inp = run(ao, replace(inp, active=False), 3.0)  # set speed stayed 100
+  assert ao.state == IDLE and speeds == []

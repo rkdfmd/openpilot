@@ -508,10 +508,11 @@ def test_atc_is_directly_accessible_and_stock_settings_source_is_first(settings)
   assert lane_change["items"] == ["LaneChangeNeedTorque", "LaneChangeDelay", "LaneChangeBsd", "LaneLineCheck"]
   assert set(general["sections"][0]["items"]) == {
     "AutoTurnControl", "AutoTurnControlRightLaneChange", "AutoTurnControlSpeedTurn", "AutoTurnControlTurnEnd",
-    "AutoTurnDistOffset", "AutoTurnMapChange",
+    "AutoTurnDistOffset", "AutoTurnMapChange", "AutoOvertake", "AutoOvertakeSpeedDiff", "AutoOvertakeTime",
+    "AutoOvertakeBoost", "AutoOvertakeReturnDelay", "AutoOvertakeEnforcement",
   }
   assert by_name["AutoTurnControlRightLaneChange"]["detail_parent"] == "AutoTurnControl"
-  assert (general["count"], stock["count"]) == (5, 10)
+  assert (general["count"], stock["count"]) == (6, 10)
   assert "UseHiPass" in tbt["items"]
   assert "UseHiPass" not in lane_change["items"]
   assert by_name["UseHiPass"]["default"] == 0
@@ -869,3 +870,24 @@ def test_carrot_cruise_mode(params):
   for key in ('descr', 'edescr', 'cdescr'):
     assert [line[:2] for line in item[key].splitlines()[1:5]] == ['0:', '1:', '2:', '3:']
     assert 'Jetson' in item[key] and 'Parallax' in item[key]
+
+
+def test_auto_overtake_is_opt_in_with_detail_settings(settings, params):
+  by_name = {p["name"]: p for p in params}
+  master = by_name["AutoOvertake"]
+  assert (master["min"], master["max"], master["default"]) == (0, 1, 0)
+  assert master["control"] == "toggle" and master["risk"] == "high"
+  assert not master.get("detail_parent")
+  children = {"AutoOvertakeSpeedDiff": (3, 20, 5), "AutoOvertakeTime": (2, 15, 5), "AutoOvertakeBoost": (0, 20, 10),
+              "AutoOvertakeReturnDelay": (2, 6, 3), "AutoOvertakeEnforcement": (0, 2, 0)}
+  params_keys = PARAMS_KEYS_PATH.read_text(encoding="utf-8")
+  assert '{"AutoOvertake", {PERSISTENT, BOOL, "0"}}' in params_keys
+  for name, (low, high, default) in children.items():
+    item = by_name[name]
+    assert (item["min"], item["max"], item["default"]) == (low, high, default)
+    assert item["detail_parent"] == "AutoOvertake" and item["group"] == master["group"]
+    assert f'{{"{name}", {{PERSISTENT, INT, "{default}"}}}}' in params_keys
+  for key in ("descr", "edescr", "cdescr"):
+    assert [line.split(": ", 1)[0] for line in by_name["AutoOvertakeEnforcement"][key].splitlines()] == ["0", "1", "2"]
+  # Yellow, solid and unknown lines never start a pass.
+  assert all(term in master["descr"] for term in ("노란선", "실선", "60km/h"))

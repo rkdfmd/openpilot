@@ -164,3 +164,45 @@ class TestAtcNoPreLaneMove:
 
   def test_left_fork_remains_manual_only(self):
     assert self.run('fork left', 150, highway=True)[0] != log.LaneChangeState.laneChangeStarting
+
+
+class TestDesireHelperAutoOvertake:
+  """AutoOvertake holds OVERTAKE LEFT/RIGHT in the carrotMan slot; only fresh carrotMan may drive it."""
+
+  def setup_method(self):
+    TestDesireHelperDriverIntent.setup_method(self)
+    self.carrot_man = SimpleNamespace(atcType="none", carrotCmdIndex=100, carrotCmd="OVERTAKE", carrotArg="NONE")
+    self.update()  # settle atcType: its first change is ignored for one frame by design
+    self.carrot_man.carrotArg = "LEFT"
+
+  def update(self, fresh=True):
+    self.helper.update(make_car_state(), SimpleNamespace(), True, 0.1, self.carrot_man, SimpleNamespace(), atc_valid=fresh)
+
+  def test_held_request_starts_a_normal_lane_change(self):
+    self.update()
+    assert self.helper.lane_change_state == log.LaneChangeState.preLaneChange
+    self.update()
+    assert self.helper.lane_change_state == log.LaneChangeState.laneChangeStarting
+    assert self.helper.lane_change_direction == log.LaneChangeDirection.left
+
+  def test_stale_carrot_man_never_requests(self):
+    for _ in range(10):
+      self.update(fresh=False)
+    assert self.helper.lane_change_state == log.LaneChangeState.off
+
+  def test_blocked_side_waits_in_pre_lane_change(self):
+    self.helper.left.lane_change_available = False
+    self.helper.left.lane_change_available_geom = False
+    for _ in range(10):
+      self.update()
+    assert self.helper.lane_change_state == log.LaneChangeState.preLaneChange
+
+  def test_release_ends_the_request(self):
+    self.helper.left.lane_change_available = False
+    self.helper.left.lane_change_available_geom = False
+    self.update()
+    assert self.helper.lane_change_state == log.LaneChangeState.preLaneChange
+    self.carrot_man.carrotArg = "NONE"
+    for _ in range(6):
+      self.update()
+    assert self.helper.lane_change_state == log.LaneChangeState.off

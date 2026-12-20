@@ -91,6 +91,7 @@ class DesireHelper:
     self.carrot_blinker_state = BLINKER_NONE
     self.carrot_lane_change_count = 0
     self.carrot_cmd_index_last = 0
+    self.carrot_fresh = False
     self.atc_type = ""
     self.atc_active = 0  # 0: 없음, 1: ATC 동작, 2: 충돌
     self.atc_lane_change = False
@@ -364,6 +365,13 @@ class DesireHelper:
       self.carrot_lane_change_count = int(0.2 / DT_MDL)
       self.carrot_blinker_state = BLINKER_LEFT if remote == 'laneLeft' else BLINKER_RIGHT
       atc_blinker_state = self.carrot_blinker_state
+    elif (not self.tesla_auto_signals and getattr(self, "carrot_fresh", False) and carrotMan.carrotCmd == "OVERTAKE" and
+          carrotMan.carrotArg in ("LEFT", "RIGHT")):
+      # AutoOvertake holds this request while it wants the change; it expires 0.2 s after release
+      # or after carrotMan goes stale. Every normal lane-change admission check still applies.
+      self.carrot_lane_change_count = int(0.2 / DT_MDL)
+      self.carrot_blinker_state = BLINKER_LEFT if carrotMan.carrotArg == "LEFT" else BLINKER_RIGHT
+      atc_blinker_state = self.carrot_blinker_state
     elif not self.tesla_auto_signals and carrotMan.carrotCmdIndex != self.carrot_cmd_index_last and carrotMan.carrotCmd == "LANECHANGE":
       self.carrot_cmd_index_last = carrotMan.carrotCmdIndex
       self.carrot_lane_change_count = int(0.2 / DT_MDL)
@@ -505,6 +513,7 @@ class DesireHelper:
              indicator_valid=False, indicator_curvature=None, assistant_valid=False, turn_hold_allowed=False, turn_pose=None,
              indicator_yaw_rate=None, atc_valid=False):
     self.frame += 1
+    self.carrot_fresh = bool(atc_valid)
     self._update_params_periodic()
     if self.boundary_indicator_supported:
       indicator_now = time.monotonic()
@@ -600,7 +609,8 @@ class DesireHelper:
         'driver_override': bool(stalk_press or opposite_torque or (owned_signal and signal_driver_busy)),
         'other_request': bool(remote or self.desire_disable_count or self.turn_desire_state or self.turn_direction != TurnDirection.none or
                               carrotMan.atcType not in ('', 'none', 'none prepare', 'straight', 'straight prepare') or
-                              (carrotMan.carrotCmd == 'LANECHANGE' and carrotMan.carrotCmdIndex != self.carrot_cmd_index_last)),
+                              (carrotMan.carrotCmd == 'LANECHANGE' and carrotMan.carrotCmdIndex != self.carrot_cmd_index_last) or
+                              (carrotMan.carrotCmd == 'OVERTAKE' and carrotMan.carrotArg in ('LEFT', 'RIGHT'))),
       }
       for side_name, side_value in (('left', self.left), ('right', self.right)):
         assistant_state[side_name] = {'available': side_value.lane_change_available and side_value.lane_change_available_geom,
