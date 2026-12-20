@@ -91,6 +91,8 @@ class DesireHelper:
     self.carrot_blinker_state = BLINKER_NONE
     self.carrot_lane_change_count = 0
     self.carrot_cmd_index_last = 0
+    self.carrot_fresh = False
+    self.overtake_lane_change = False
     self.atc_type = ""
     self.atc_active = 0  # 0: 없음, 1: ATC 동작, 2: 충돌
     self.atc_lane_change = False
@@ -351,6 +353,21 @@ class DesireHelper:
       blocked = any(start <= 0.0 <= end for start, end in zones)
     return blocked and self._into_exit_lane(cs, side)
 
+  def _overtake_requested(self, carrotMan):
+    return (not self.tesla_auto_signals and getattr(self, "carrot_fresh", False) and
+            getattr(carrotMan, "carrotCmd", "") == "OVERTAKE" and getattr(carrotMan, "carrotArg", "") in ("LEFT", "RIGHT"))
+
+  def _overtake_bsd_abort(self, carstate, since_crossing):
+    """An AutoOvertake change is cancelled when the target blind spot lights before the car crosses the line.
+
+    Only while the model lane lines can show the crossing; without them the position is unknown and the
+    change continues like any other (driver countersteer still cancels).
+    """
+    if not getattr(self, "overtake_lane_change", False) or since_crossing >= 0.0 or self.crossing.y_min is None:
+      return False
+    left = self.lane_change_direction == LaneChangeDirection.left
+    return bool(getattr(carstate, "leftBlindspot" if left else "rightBlindspot", False))
+
   def _update_atc_blinker(self, carrotMan, driver_blinker_state, remote=None):
     atc_type = carrotMan.atcType
     atc_blinker_state = BLINKER_NONE
@@ -363,6 +380,13 @@ class DesireHelper:
     elif not self.tesla_auto_signals and remote in ('laneLeft', 'laneRight'):
       self.carrot_lane_change_count = int(0.2 / DT_MDL)
       self.carrot_blinker_state = BLINKER_LEFT if remote == 'laneLeft' else BLINKER_RIGHT
+      atc_blinker_state = self.carrot_blinker_state
+    elif (not self.tesla_auto_signals and getattr(self, "carrot_fresh", False) and carrotMan.carrotCmd == "OVERTAKE" and
+          carrotMan.carrotArg in ("LEFT", "RIGHT")):
+      # AutoOvertake holds this request while it wants the change; it expires 0.2 s after release
+      # or after carrotMan goes stale. Every normal lane-change admission check still applies.
+      self.carrot_lane_change_count = int(0.2 / DT_MDL)
+      self.carrot_blinker_state = BLINKER_LEFT if carrotMan.carrotArg == "LEFT" else BLINKER_RIGHT
       atc_blinker_state = self.carrot_blinker_state
     elif not self.tesla_auto_signals and carrotMan.carrotCmdIndex != self.carrot_cmd_index_last and carrotMan.carrotCmd == "LANECHANGE":
       self.carrot_cmd_index_last = carrotMan.carrotCmdIndex
@@ -505,6 +529,7 @@ class DesireHelper:
              indicator_valid=False, indicator_curvature=None, assistant_valid=False, turn_hold_allowed=False, turn_pose=None,
              indicator_yaw_rate=None, atc_valid=False):
     self.frame += 1
+    self.carrot_fresh = bool(atc_valid)
     self._update_params_periodic()
     if self.boundary_indicator_supported:
       indicator_now = time.monotonic()
@@ -600,7 +625,8 @@ class DesireHelper:
         'driver_override': bool(stalk_press or opposite_torque or (owned_signal and signal_driver_busy)),
         'other_request': bool(remote or self.desire_disable_count or self.turn_desire_state or self.turn_direction != TurnDirection.none or
                               carrotMan.atcType not in ('', 'none', 'none prepare', 'straight', 'straight prepare') or
-                              (carrotMan.carrotCmd == 'LANECHANGE' and carrotMan.carrotCmdIndex != self.carrot_cmd_index_last)),
+                              (carrotMan.carrotCmd == 'LANECHANGE' and carrotMan.carrotCmdIndex != self.carrot_cmd_index_last) or
+                              (carrotMan.carrotCmd == 'OVERTAKE' and carrotMan.carrotArg in ('LEFT', 'RIGHT'))),
       }
       for side_name, side_value in (('left', self.left), ('right', self.right)):
         assistant_state[side_name] = {'available': side_value.lane_change_available and side_value.lane_change_available_geom,
@@ -918,6 +944,7 @@ class DesireHelper:
                 self.lane_change_direction = LaneChangeDirection.none
               if can_start:
                 self.lane_change_state = LaneChangeState.laneChangeStarting
+                self.overtake_lane_change = not driver_enabled and self._overtake_requested(carrotMan)
 
         elif self.lane_change_state == LaneChangeState.laneChangeStarting:
           # A press before the car centre crossed the line re-lights this change's lamp and is ignored (never a second
@@ -925,12 +952,20 @@ class DesireHelper:
           # ~1.5 s past the crossing, so waiting for laneChangeFinishing missed them (2026-10-05 drive: 4/4 next-lane
           # presses came 0.1-1.1 s after the crossing, all still in laneChangeStarting).
           since_crossing = self.crossing.update(modeldata, self.lane_change_direction == LaneChangeDirection.left)
-          if stalk_press != BLINKER_NONE and since_crossing >= 0.0:
+          if self._overtake_bsd_abort(carstate, since_crossing):
+            # AutoOvertake: a car entered the target side's blind spot before the crossing. Return to the
+            # original lane; AutoOvertake sees the cancelled change and ends without retrying.
+            self.lane_change_state = LaneChangeState.off
+            self.lane_change_direction = LaneChangeDirection.none
+            self.overtake_lane_change = False
+            self.desireLog = "OVERTAKE:BSD_CANCEL"
+          elif stalk_press != BLINKER_NONE and since_crossing >= 0.0:
             self.queued_lane_change = stalk_press
-          self.lane_change_ll_prob = max(self.lane_change_ll_prob - 2 * DT_MDL, 0.0)
-          if lane_change_prob < 0.02 and self.lane_change_ll_prob < 0.01:
-            self.lane_change_state = LaneChangeState.laneChangeFinishing
-            self.finishing_timer = 0.0
+          if self.lane_change_state == LaneChangeState.laneChangeStarting:
+            self.lane_change_ll_prob = max(self.lane_change_ll_prob - 2 * DT_MDL, 0.0)
+            if lane_change_prob < 0.02 and self.lane_change_ll_prob < 0.01:
+              self.lane_change_state = LaneChangeState.laneChangeFinishing
+              self.finishing_timer = 0.0
 
         elif self.lane_change_state == LaneChangeState.laneChangeFinishing:
           self.finishing_timer += DT_MDL
@@ -977,6 +1012,7 @@ class DesireHelper:
 
     if self.lane_change_state in (LaneChangeState.off, LaneChangeState.preLaneChange):
       self.crossing = LaneCrossing()
+      self.overtake_lane_change = False
     # A queued request lives until the next change starts; waiting in preLaneChange (blocked) it gets the same
     # 5 flashes as a one-touch press, and it ends if the lamp side changes or everything goes off.
     if self.lane_change_state == LaneChangeState.preLaneChange and self.queued_lane_change != BLINKER_NONE:
