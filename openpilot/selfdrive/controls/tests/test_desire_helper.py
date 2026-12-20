@@ -223,3 +223,45 @@ class TestDesireHelperAutoOvertake:
     while self.helper.lane_change_state == log.LaneChangeState.laneChangeFinishing:
       self._run(1, 0.0)
     assert self.helper.lane_change_state == log.LaneChangeState.off
+
+  def _step(self, left_line_y=None, bsd=False, lane_change_prob=0.1):
+    car = make_car_state()
+    car.leftBlindspot = bsd
+    model = SimpleNamespace()
+    if left_line_y is not None:
+      line = SimpleNamespace(y=[left_line_y])
+      model.laneLines = [line, line, SimpleNamespace(y=[1.8]), line]
+    self.helper.update(car, model, True, lane_change_prob, self.carrot_man, SimpleNamespace(), atc_valid=True)
+
+  def test_target_blind_spot_before_crossing_cancels_the_change(self):
+    self._step(1.6)
+    self._step(1.6)
+    assert self.helper.lane_change_state == log.LaneChangeState.laneChangeStarting
+    self._step(1.2)
+    self._step(1.1, bsd=True)
+    assert self.helper.lane_change_state == log.LaneChangeState.off
+    self._step(1.1, bsd=True)  # still held for a frame: no restart without a new request edge
+    assert self.helper.lane_change_state == log.LaneChangeState.off
+
+  def test_blind_spot_after_crossing_does_not_cancel(self):
+    self._step(1.6)
+    self._step(1.6)
+    self._step(0.8)
+    self._step(2.6)  # line relabelled: the car centre crossed
+    self._step(2.4, bsd=True)
+    assert self.helper.lane_change_state == log.LaneChangeState.laneChangeStarting
+
+  def test_without_lane_lines_the_change_continues(self):
+    self._step()
+    self._step()
+    self._step(bsd=True)
+    assert self.helper.lane_change_state == log.LaneChangeState.laneChangeStarting
+
+  def test_driver_lane_change_keeps_existing_blind_spot_behavior(self):
+    self.carrot_man.carrotArg = "NONE"
+    self.helper.update(make_car_state(left_blinker=True), SimpleNamespace(), True, 0.1, self.carrot_man, SimpleNamespace(),
+                       atc_valid=True)
+    self.helper.update(make_car_state(left_blinker=True), SimpleNamespace(), True, 0.1, self.carrot_man, SimpleNamespace(),
+                       atc_valid=True)
+    assert self.helper.lane_change_state == log.LaneChangeState.laneChangeStarting
+    assert not self.helper.overtake_lane_change

@@ -322,3 +322,19 @@ def test_held_request_is_released_while_the_change_is_still_finishing():
   # Released on the first finishing frame, so DesireHelper's 0.2 s hold ends long before
   # finishing completes (~1 s) and cannot chain a second lane change.
   assert out.lane == "NONE" and ao.state == PASSING
+
+
+def test_return_cancelled_by_blind_spot_stays_left_and_restores():
+  ao = make()
+  inp = start_overtake(ao)
+  out, inp = complete_change(ao, inp, "left")
+  inp = boost(ao, replace(inp, lead_status=False))
+  out, _, inp = run(ao, replace(inp, right_bsd=True), 1.0)
+  out, _, inp = run(ao, replace(inp, right_bsd=False), 3.2)
+  assert ao.state == CHANGE_RIGHT
+  out, _, inp = run(ao, replace(inp, lc_state=LC_STARTING, lc_dir="right"), 0.5)
+  # DesireHelper cancels the return when the right blind spot lights before the crossing.
+  out, speeds, inp = run(ao, replace(inp, lc_state=LC_OFF, lc_dir="none", right_bsd=True), 1.5)
+  assert ao.state == IDLE and out.lane == "NONE" and speeds == [100]
+  out, _, inp = run(ao, replace(inp, right_bsd=False), 20.0)
+  assert out.lane == "NONE"  # no automatic retry: the driver moves back
