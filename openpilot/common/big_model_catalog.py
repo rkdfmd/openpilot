@@ -14,7 +14,7 @@ import tempfile
 ROOT = Path(__file__).resolve().parents[2]
 DIRECTORY = ROOT / 'openpilot/selfdrive/modeld/model_catalog'
 DEFAULT = 'n16'
-INTERNAL = {'cd210': 'CD210', 'scarab': 'Scarab'}
+INTERNAL = {'cd210': 'CD210', 'scarab': 'Scarab', 'k-model': 'K-model Nav'}
 
 
 _LOCK = threading.RLock()
@@ -113,7 +113,7 @@ def internal_failed():
   # Never retry a failed worker on every modeld restart during this boot.
   path = storage() / 'boot-selection.json'
   boot = read_json(path)
-  if boot.get('boot') == boot_id() and boot.get('internal') == 'scarab':
+  if boot.get('boot') == boot_id() and boot.get('internal') in ('scarab', 'k-model'):
     atomic_json(path, {**boot, 'internal': 'cd210', 'internal_failed': True})
 
 
@@ -135,16 +135,8 @@ def parallax_requested():
     return False
 
 
-def parallax_v4_requested():
-  try:
-    from openpilot.common.params import Params
-    return Params().get_int('CarrotParallaxV4') == 1
-  except (ImportError, KeyError, OSError, RuntimeError, ValueError):
-    return False
-
-
-def signed_parallax(*, v4=False):
-  release = read_json(DIRECTORY / ('parallax-v4-release.json' if v4 else 'parallax-release.json'))
+def signed_parallax(*, noo=False):
+  release = read_json(DIRECTORY / ('noo-release.json' if noo else 'parallax-release.json'))
   spec = read_json(DIRECTORY / 'parallax.json')
   model = release.get('model')
   # Match a committed pin here. The Jetson authenticates the entire manifest.
@@ -163,32 +155,25 @@ def freeze_boot():
     value = {'boot': boot_id(), 'selected': preferences()['selected'], 'internal': internal_id(pending=True)}
     # A locally provisioned experiment must never replace another selection
     # or change the protocol halfway through a boot.
-    if value['selected'] == 'springbock':
+    if value['selected'] == 'springbock-noo-v8':
+      value['parallax'] = signed_parallax(noo=True)
+    elif value['selected'] == 'springbock':
       local = read_json(storage() / 'parallax-jetson.json')
       if local and local == read_json(DIRECTORY / 'parallax-local.json'):
         value['parallax'] = local
-      elif not local and parallax_requested():
-        v4 = parallax_v4_requested()
-        if release := signed_parallax(v4=v4):
-          value['parallax'] = release
-          value['parallax_v4'] = v4
+      elif not local and parallax_requested() and (release := signed_parallax()):
+        value['parallax'] = release
     atomic_json(path, value)
   return value['selected']
 
 
 def parallax_profile():
   boot = read_json(storage() / 'boot-selection.json')
-  if boot.get('boot') == boot_id() and boot.get('selected') == 'springbock' and boot.get('parallax'):
-    v4 = boot.get('parallax_v4') is True
-    if boot['parallax'] == signed_parallax(v4=v4) or (not v4 and boot['parallax'] == read_json(DIRECTORY / 'parallax-local.json')):
+  if boot.get('boot') == boot_id() and boot.get('parallax'):
+    if ((boot.get('selected') == 'springbock-noo-v8' and boot['parallax'] == signed_parallax(noo=True)) or
+        (boot.get('selected') == 'springbock' and boot['parallax'] in (signed_parallax(), read_json(DIRECTORY / 'parallax-local.json')))):
       return boot['parallax']
   return None
-
-
-def parallax_v4_active():
-  # Only the signed selection frozen for this boot can enable V4. Local experiments stay on v3.
-  profile = parallax_profile()
-  return profile is not None and profile == signed_parallax(v4=True)
 
 
 def selected():
@@ -209,6 +194,8 @@ def model_spec(key):
 
 
 def noo(key):
+  if key == "springbock-noo-v8":
+    return True
   inputs = model_spec(key)['input_shapes']
   return inputs.get('nav_map') == [1, 1, 256, 256] and inputs.get('navigation') == [1, 47]
 
