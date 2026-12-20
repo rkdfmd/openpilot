@@ -81,25 +81,35 @@ def test_full_overtake_boosts_returns_and_restores():
   assert speeds == [100]
 
 
-def test_yellow_solid_or_unknown_left_line_never_starts():
-  for raw in (20, 21, 25, 11, 1, 0, -1):
+def test_yellow_blue_solid_or_unknown_left_line_never_starts():
+  for raw in (20, 21, 25, 30, 35, 11, 14, 1, 0, -1):
     ao = make()
     out, _, _ = run(ao, eligible(left_line_raw=raw), 10.0)
     assert out.lane == "NONE" and ao.state == IDLE, raw
 
 
-def test_blue_and_inner_dashed_lines_start():
-  for raw in (15, 30, 35):
+def test_white_and_inner_dashed_lines_start():
+  for raw in (10, 15):
     ao = make()
     out, _, _ = run(ao, eligible(left_line_raw=raw), 5.2)
     assert out.lane == "LEFT", raw
 
 
-def test_single_or_unknown_lane_position_never_starts():
-  for lane, count in ((1, 3), (1, 1), (0, 0), (2, 0), (3, 2), (2, 15)):
+def test_known_leftmost_lane_never_starts():
+  for lane, count in ((1, 3), (1, 2), (1, 1)):
     ao = make()
     out, _, _ = run(ao, eligible(lane=lane, lane_count=count), 10.0)
     assert out.lane == "NONE", (lane, count)
+
+
+def test_without_lane_data_the_white_dashed_left_line_decides():
+  for lane, count in ((0, 0), (2, 0), (3, 2), (2, 15)):  # missing or invalid lane data
+    ao = make()
+    out, _, _ = run(ao, eligible(lane=lane, lane_count=count), 5.2)
+    assert out.lane == "LEFT", (lane, count)
+  ao = make()
+  out, _, _ = run(ao, eligible(lane=0, lane_count=0, left_line_raw=21), 10.0)  # yellow centre line
+  assert out.lane == "NONE"
 
 
 def test_requires_motorway_speed_and_slow_lead():
@@ -269,3 +279,46 @@ def test_boost_that_never_took_effect_is_not_restored():
   assert speeds == [110]
   out, speeds, inp = run(ao, replace(inp, active=False), 3.0)  # set speed stayed 100
   assert ao.state == IDLE and speeds == []
+
+
+def lane_requests(ao, inp, phases):
+  """Run (state, direction, seconds, overrides) phases and record every change of the held lane request."""
+  seen = []
+  for lc_state, lc_dir, seconds, overrides in phases:
+    inp = replace(inp, lc_state=lc_state, lc_dir=lc_dir, **overrides)
+    for _ in range(int(round(seconds / DT))):
+      inp = replace(inp, now=inp.now + DT)
+      lane = ao.update(inp).lane
+      if not seen or seen[-1] != lane:
+        seen.append(lane)
+  return seen, inp
+
+
+def test_lane_three_passes_in_lane_two_and_returns_to_lane_three():
+  for lane, count in ((3, 3), (0, 0)):  # with and without stock-navi lane data
+    ao = make(boost=0)
+    passing = {"lead_status": False}
+    seen, inp = lane_requests(ao, eligible(lane=lane, lane_count=count), [
+      (LC_OFF, "none", 5.2, {}),
+      (LC_PRE, "left", 0.5, {}), (LC_STARTING, "left", 2.0, {}), (LC_FINISHING, "left", 1.0, {}),
+      # now in lane 2: the passed car appears ahead right, runs alongside (BSD) and falls behind
+      (LC_OFF, "none", 1.0, {**passing, "lane": lane and 2, "right_leads": ((25.0, -3.0),)}),
+      (LC_OFF, "none", 2.0, {"right_leads": ((4.0, -3.0),), "right_bsd": True}),
+      (LC_OFF, "none", 3.2, {"right_leads": (), "right_bsd": False}),
+      (LC_PRE, "right", 0.5, {}), (LC_STARTING, "right", 2.0, {}), (LC_FINISHING, "right", 1.0, {}),
+      (LC_OFF, "none", 30.0, {"lane": lane and 3}),
+    ])
+    # Exactly one lane left, then exactly one lane right; never a second change either way.
+    assert seen == ["NONE", "LEFT", "NONE", "RIGHT", "NONE"], (lane, seen)
+    assert ao.state == IDLE
+
+
+def test_held_request_is_released_while_the_change_is_still_finishing():
+  ao = make()
+  inp = start_overtake(ao)
+  out, _, inp = run(ao, replace(inp, lc_state=LC_STARTING, lc_dir="left"), 2.0)
+  assert out.lane == "LEFT"
+  out = ao.update(replace(inp, now=inp.now + DT, lc_state=LC_FINISHING, lc_dir="left"))
+  # Released on the first finishing frame, so DesireHelper's 0.2 s hold ends long before
+  # finishing completes (~1 s) and cannot chain a second lane change.
+  assert out.lane == "NONE" and ao.state == PASSING

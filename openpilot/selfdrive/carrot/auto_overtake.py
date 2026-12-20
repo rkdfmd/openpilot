@@ -41,8 +41,8 @@ CMD_SPACING_S = 0.5
 BOOST_SETTLE_S = 1.0
 SET_SPEED_TOLERANCE_KPH = 1.5
 LEFT_LANE_PROB_MIN = 0.5
-LEFT_DASHED_LINES = (10, 15, 30, 35)   # known white/blue dashed (incl. inner-dashed); yellow/unknown never
-DASHED_LINES = LEFT_DASHED_LINES
+# Known white dashed / inner-dashed only. Yellow (centre line), blue (bus-only lane), solid and unknown never.
+DASHED_LINES = (10, 15)
 LEFT_GAP_MIN_M = 20.0
 RIGHT_TRACK_RANGE_M = 60.0
 RIGHT_TRACK_PASSED_M = 12.0
@@ -65,7 +65,7 @@ class OvertakeInput:
   v_ego: float = 0.0              # m/s
   v_cruise_kph: float = 0.0       # current set speed
   highway: bool = False           # explicit motorway / controlled-access road
-  lane: int = 0                   # 1 = leftmost, 0 = unknown
+  lane: int = 0                   # 1 = leftmost, 0 = unknown (only some cars publish lane data)
   lane_count: int = 0
   left_line_raw: int = -1         # carState.leftLaneLine raw code
   right_line_raw: int = -1        # carState.rightLaneLine raw code
@@ -169,6 +169,19 @@ class AutoOvertake:
         return True
     return bool(inp.lead_status and _finite(inp.lead_d, inp.lead_v) and inp.lead_d > 0 and inp.lead_v < ONCOMING_SPEED)
 
+  @staticmethod
+  def _lane_position_ok(inp):
+    """Known lane data must show a lane to the left (lane 1 = leftmost).
+
+    Without lane data (most cars publish none) the white dashed left line,
+    the model's left lane and the motorway/oncoming gates carry the decision:
+    the leftmost lane of a road is bounded by a centre line, solid line or
+    barrier, never by a white dashed line.
+    """
+    if 1 <= inp.lane <= inp.lane_count < 15:
+      return inp.lane >= 2
+    return True
+
   def _slow_lead(self, inp):
     if not (inp.lead_status and _finite(inp.lead_d, inp.lead_v)):
       return False
@@ -258,7 +271,7 @@ class AutoOvertake:
       self.enabled and inp.active and not inp.brake_pressed and not inp.gas_pressed and not inp.steering_pressed and
       not inp.blinker_on and inp.highway and _finite(inp.v_ego, inp.v_cruise_kph) and
       v_kph >= MIN_SPEED_KPH and inp.v_cruise_kph >= MIN_SPEED_KPH and
-      2 <= inp.lane <= inp.lane_count < 15 and inp.left_line_raw in LEFT_DASHED_LINES and
+      self._lane_position_ok(inp) and inp.left_line_raw in DASHED_LINES and
       _finite(inp.left_lane_prob) and inp.left_lane_prob >= LEFT_LANE_PROB_MIN and
       not inp.left_bsd and inp.radar_ok and not inp.exit_near and
       now >= self.oncoming_until and now >= self.cooldown_until and
@@ -328,10 +341,10 @@ class AutoOvertake:
       self._finish(inp, False, "request cancelled")
     elif elapsed > CHANGE_START_TIMEOUT_S:
       self._finish(inp, False, "no lane change start")
-    elif not returning and inp.left_line_raw not in LEFT_DASHED_LINES:
-      self._finish(inp, False, "left line not white/blue dashed")
-    elif not returning and not 2 <= inp.lane <= inp.lane_count < 15:
-      self._finish(inp, False, "lane position unknown")
+    elif not returning and inp.left_line_raw not in DASHED_LINES:
+      self._finish(inp, False, "left line not white dashed")
+    elif not returning and not self._lane_position_ok(inp):
+      self._finish(inp, False, "leftmost lane")
     elif not returning and (inp.exit_near or not inp.highway or (self.enforcement_mode == 0 and inp.enforcement)):
       self._finish(inp, False, "conditions changed")
 

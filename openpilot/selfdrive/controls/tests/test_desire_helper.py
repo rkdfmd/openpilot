@@ -206,3 +206,20 @@ class TestDesireHelperAutoOvertake:
     for _ in range(6):
       self.update()
     assert self.helper.lane_change_state == log.LaneChangeState.off
+
+  def _run(self, frames, lane_change_prob):
+    for _ in range(frames):
+      self.helper.update(make_car_state(), SimpleNamespace(), True, lane_change_prob, self.carrot_man, SimpleNamespace(),
+                         atc_valid=True)
+
+  def test_release_on_finishing_changes_exactly_one_lane(self):
+    self._run(2, 0.1)
+    assert self.helper.lane_change_state == log.LaneChangeState.laneChangeStarting
+    while self.helper.lane_change_state == log.LaneChangeState.laneChangeStarting:
+      self._run(1, 0.0)
+    assert self.helper.lane_change_state == log.LaneChangeState.laneChangeFinishing
+    self._run(2, 0.0)  # carrot_serv sees finishing and releases within a few frames
+    self.carrot_man.carrotArg = "NONE"
+    while self.helper.lane_change_state == log.LaneChangeState.laneChangeFinishing:
+      self._run(1, 0.0)
+    assert self.helper.lane_change_state == log.LaneChangeState.off
