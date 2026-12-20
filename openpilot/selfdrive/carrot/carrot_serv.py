@@ -392,16 +392,9 @@ class CarrotServ:
     self.vehicleNaviAtcTurnEnd = self._get_int_param("VehicleNaviAtcTurnEnd", 6)
     self.vehicleNaviAtcDistOffset = min(30, max(0, self._get_int_param("VehicleNaviAtcDistOffset", 0)))
     self.vehicleNaviAtcMapChange = self._get_bool_param("VehicleNaviAtcMapChange", False)
-    if not hasattr(self, "auto_overtake"):
-      self._init_auto_overtake()
-    self.auto_overtake.set_params(
-      self._get_bool_param("AutoOvertake", False),
-      self._get_int_param("AutoOvertakeSpeedDiff", 5),
-      self._get_int_param("AutoOvertakeTime", 5),
-      self._get_int_param("AutoOvertakeBoost", 10),
-      self._get_int_param("AutoOvertakeReturnDelay", 3),
-      self._get_int_param("AutoOvertakeEnforcement", 0),
-    )
+    # Stock-navi guidance uses its own AutoOvertake values when ATC Settings Source is on.
+    self.auto_overtake_settings = self._read_overtake_settings("AutoOvertake")
+    self.auto_overtake_settings_vnavi = self._read_overtake_settings("VehicleNaviAtcOvertake")
     #self.autoNaviSpeedDecelRate = float(self.params.get_int("AutoNaviSpeedDecelRate")) * 0.01
     self.autoCurveSpeedLowerLimit = int(self.params.get("AutoCurveSpeedLowerLimit"))
     self.is_metric = self.params.get_bool("IsMetric")
@@ -426,6 +419,16 @@ class CarrotServ:
       self.lang = "en"
 
 
+  def _read_overtake_settings(self, prefix):
+    return (
+      self._get_bool_param(prefix, False),
+      self._get_int_param(prefix + "SpeedDiff", 5),
+      self._get_int_param(prefix + "Time", 5),
+      self._get_int_param(prefix + "Boost", 10),
+      self._get_int_param(prefix + "ReturnDelay", 3),
+      self._get_int_param(prefix + "Enforcement", 0),
+    )
+
   def _init_auto_overtake(self):
     # AutoOvertake shares the carrotMan command slot; track which index it wrote.
     self.auto_overtake = AutoOvertake()
@@ -433,6 +436,9 @@ class CarrotServ:
     self.overtake_seen_index = getattr(self, "carrotCmdIndex", 0)
     self.overtake_foreign_time = -1e9
     self.overtake_status = "idle"
+    disabled = (False, 5, 5, 10, 3, 0)
+    self.auto_overtake_settings = getattr(self, "auto_overtake_settings", disabled)
+    self.auto_overtake_settings_vnavi = getattr(self, "auto_overtake_settings_vnavi", disabled)
 
   def _overtake_write(self, cmd, arg):
     self.carrotCmdIndex += 100
@@ -444,6 +450,8 @@ class CarrotServ:
     if not hasattr(self, "auto_overtake"):
       self._init_auto_overtake()
     ao = self.auto_overtake
+    vnavi = getattr(self, "vehicle_navi_tbt_active", False) and getattr(self, "vehicleNaviAtcSeparateSettings", False)
+    ao.set_params(*(self.auto_overtake_settings_vnavi if vnavi else self.auto_overtake_settings))
     if self.carrotCmdIndex != self.overtake_seen_index:
       # App, ATC display or another writer used the shared command slot.
       self.overtake_seen_index = self.carrotCmdIndex

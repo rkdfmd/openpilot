@@ -512,7 +512,7 @@ def test_atc_is_directly_accessible_and_stock_settings_source_is_first(settings)
     "AutoOvertakeBoost", "AutoOvertakeReturnDelay", "AutoOvertakeEnforcement",
   }
   assert by_name["AutoTurnControlRightLaneChange"]["detail_parent"] == "AutoTurnControl"
-  assert (general["count"], stock["count"]) == (6, 10)
+  assert (general["count"], stock["count"]) == (6, 11)
   assert "UseHiPass" in tbt["items"]
   assert "UseHiPass" not in lane_change["items"]
   assert by_name["UseHiPass"]["default"] == 0
@@ -891,3 +891,21 @@ def test_auto_overtake_is_opt_in_with_detail_settings(settings, params):
     assert [line.split(": ", 1)[0] for line in by_name["AutoOvertakeEnforcement"][key].splitlines()] == ["0", "1", "2"]
   # Yellow, solid and unknown lines never start a pass.
   assert all(term in master["descr"] for term in ("노란선", "실선", "60km/h"))
+
+
+def test_stock_navi_auto_overtake_mirrors_the_general_settings(settings, params):
+  by_name = {p["name"]: p for p in params}
+  vnavi = next(group for category in settings["menu"] for group in category.get("groups", [])
+               for group in group.get("groups", [group]) if group.get("id") == "VNAVI_TBT")
+  params_keys = PARAMS_KEYS_PATH.read_text(encoding="utf-8")
+  for suffix in ("", "SpeedDiff", "Time", "Boost", "ReturnDelay", "Enforcement"):
+    general, stock = by_name["AutoOvertake" + suffix], by_name["VehicleNaviAtcOvertake" + suffix]
+    assert stock["name"] in vnavi["params"]
+    assert stock["group"] == by_name["VehicleNaviAtcSeparateSettings"]["group"]
+    for key in ("min", "max", "default", "unit", "control", "options", "display_unit"):
+      assert stock.get(key) == general.get(key), (stock["name"], key)
+    assert stock.get("detail_parent") == ("VehicleNaviAtcOvertake" if suffix else None)
+    kind = "BOOL" if not suffix else "INT"
+    assert f'{{"{stock["name"]}", {{PERSISTENT, {kind}, "{general["default"]}"}}}}' in params_keys
+  assert "VehicleNaviAtcSeparateSettings" in by_name["VehicleNaviAtcOvertake"]["related"]
+  assert "VehicleNaviAtcOvertake" in by_name["AutoOvertake"]["related"]
