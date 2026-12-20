@@ -6,6 +6,20 @@
 #include "cereal/gen/cpp/log.capnp.h"
 
 inline static std::unordered_map<std::string, ParamKeyAttributes> keys = {
+    // lfa2 fork: AutoOvertake (kept together so upstream merges do not touch it)
+    {"AutoOvertake", {PERSISTENT, BOOL, "0"}},
+    {"AutoOvertakeSpeedDiff", {PERSISTENT, INT, "5"}},
+    {"AutoOvertakeTime", {PERSISTENT, INT, "5"}},
+    {"AutoOvertakeBoost", {PERSISTENT, INT, "10"}},
+    {"AutoOvertakeReturnDelay", {PERSISTENT, INT, "3"}},
+    {"AutoOvertakeEnforcement", {PERSISTENT, INT, "0"}},
+    {"VehicleNaviAtcOvertake", {PERSISTENT, BOOL, "0"}},
+    {"VehicleNaviAtcOvertakeSpeedDiff", {PERSISTENT, INT, "5"}},
+    {"VehicleNaviAtcOvertakeTime", {PERSISTENT, INT, "5"}},
+    {"VehicleNaviAtcOvertakeBoost", {PERSISTENT, INT, "10"}},
+    {"VehicleNaviAtcOvertakeReturnDelay", {PERSISTENT, INT, "3"}},
+    {"VehicleNaviAtcOvertakeEnforcement", {PERSISTENT, INT, "0"}},
+
     {"AccessToken", {CLEAR_ON_MANAGER_START | DONT_LOG, STRING}},
     {"AdbEnabled", {PERSISTENT, BOOL}},
     {"AlwaysOnDM", {PERSISTENT, BOOL}},
@@ -246,12 +260,6 @@ inline static std::unordered_map<std::string, ParamKeyAttributes> keys = {
     {"AutoTurnControlSpeedTurn", {PERSISTENT, INT, "20"}},
     {"AutoTurnControlTurnEnd", {PERSISTENT, INT, "6"}},
     {"AutoTurnDistOffset", {PERSISTENT, INT, "0"}},
-    {"AutoOvertake", {PERSISTENT, BOOL, "0"}},
-    {"AutoOvertakeSpeedDiff", {PERSISTENT, INT, "5"}},
-    {"AutoOvertakeTime", {PERSISTENT, INT, "5"}},
-    {"AutoOvertakeBoost", {PERSISTENT, INT, "10"}},
-    {"AutoOvertakeReturnDelay", {PERSISTENT, INT, "3"}},
-    {"AutoOvertakeEnforcement", {PERSISTENT, INT, "0"}},
     {"AutoTurnMapChange", {PERSISTENT, INT, "0"}},
     {"UseHiPass", {PERSISTENT, BOOL, "0"}},
 
@@ -273,12 +281,6 @@ inline static std::unordered_map<std::string, ParamKeyAttributes> keys = {
     {"VehicleNaviAtcHighwaySpeed", {PERSISTENT, INT, "0"}},
     {"VehicleNaviAtcTurnEnd", {PERSISTENT, INT, "6"}},
     {"VehicleNaviAtcDistOffset", {PERSISTENT, INT, "0"}},
-    {"VehicleNaviAtcOvertake", {PERSISTENT, BOOL, "0"}},
-    {"VehicleNaviAtcOvertakeSpeedDiff", {PERSISTENT, INT, "5"}},
-    {"VehicleNaviAtcOvertakeTime", {PERSISTENT, INT, "5"}},
-    {"VehicleNaviAtcOvertakeBoost", {PERSISTENT, INT, "10"}},
-    {"VehicleNaviAtcOvertakeReturnDelay", {PERSISTENT, INT, "3"}},
-    {"VehicleNaviAtcOvertakeEnforcement", {PERSISTENT, INT, "0"}},
     {"VehicleNaviAtcMapChange", {PERSISTENT, BOOL, "0"}},
     {"VehicleNaviAtcRightLaneChange", {PERSISTENT, INT, "0"}},
     {"VehicleNaviDecelCancel", {PERSISTENT, BOOL, "0"}},

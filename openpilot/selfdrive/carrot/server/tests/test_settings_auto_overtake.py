@@ -1,0 +1,58 @@
+"""Settings catalogue checks for the lfa2 AutoOvertake feature (kept apart from upstream test_settings_schema.py)."""
+import json
+from pathlib import Path
+
+import pytest
+
+SETTINGS_PATH = Path(__file__).resolve().parents[3] / "carrot_settings.json"
+PARAMS_KEYS_PATH = Path(__file__).resolve().parents[4] / "common" / "params_keys.h"
+
+
+@pytest.fixture(scope="module")
+def settings():
+  with SETTINGS_PATH.open(encoding="utf-8") as f:
+    return json.load(f)
+
+
+@pytest.fixture(scope="module")
+def params(settings):
+  return settings["params"]
+
+
+def test_auto_overtake_is_opt_in_with_detail_settings(settings, params):
+  by_name = {p["name"]: p for p in params}
+  master = by_name["AutoOvertake"]
+  assert (master["min"], master["max"], master["default"]) == (0, 1, 0)
+  assert master["control"] == "toggle" and master["risk"] == "high"
+  assert not master.get("detail_parent")
+  children = {"AutoOvertakeSpeedDiff": (3, 20, 5), "AutoOvertakeTime": (2, 15, 5), "AutoOvertakeBoost": (0, 20, 10),
+              "AutoOvertakeReturnDelay": (2, 6, 3), "AutoOvertakeEnforcement": (0, 2, 0)}
+  params_keys = PARAMS_KEYS_PATH.read_text(encoding="utf-8")
+  assert '{"AutoOvertake", {PERSISTENT, BOOL, "0"}}' in params_keys
+  for name, (low, high, default) in children.items():
+    item = by_name[name]
+    assert (item["min"], item["max"], item["default"]) == (low, high, default)
+    assert item["detail_parent"] == "AutoOvertake" and item["group"] == master["group"]
+    assert f'{{"{name}", {{PERSISTENT, INT, "{default}"}}}}' in params_keys
+  for key in ("descr", "edescr", "cdescr"):
+    assert [line.split(": ", 1)[0] for line in by_name["AutoOvertakeEnforcement"][key].splitlines()] == ["0", "1", "2"]
+  # Yellow, solid and unknown lines never start a pass.
+  assert all(term in master["descr"] for term in ("노란선", "실선", "60km/h"))
+
+
+def test_stock_navi_auto_overtake_mirrors_the_general_settings(settings, params):
+  by_name = {p["name"]: p for p in params}
+  vnavi = next(group for category in settings["menu"] for group in category.get("groups", [])
+               for group in group.get("groups", [group]) if group.get("id") == "VNAVI_TBT")
+  params_keys = PARAMS_KEYS_PATH.read_text(encoding="utf-8")
+  for suffix in ("", "SpeedDiff", "Time", "Boost", "ReturnDelay", "Enforcement"):
+    general, stock = by_name["AutoOvertake" + suffix], by_name["VehicleNaviAtcOvertake" + suffix]
+    assert stock["name"] in vnavi["params"]
+    assert stock["group"] == by_name["VehicleNaviAtcSeparateSettings"]["group"]
+    for key in ("min", "max", "default", "unit", "control", "options", "display_unit"):
+      assert stock.get(key) == general.get(key), (stock["name"], key)
+    assert stock.get("detail_parent") == ("VehicleNaviAtcOvertake" if suffix else None)
+    kind = "BOOL" if not suffix else "INT"
+    assert f'{{"{stock["name"]}", {{PERSISTENT, {kind}, "{general["default"]}"}}}}' in params_keys
+  assert "VehicleNaviAtcSeparateSettings" in by_name["VehicleNaviAtcOvertake"]["related"]
+  assert "VehicleNaviAtcOvertake" in by_name["AutoOvertake"]["related"]

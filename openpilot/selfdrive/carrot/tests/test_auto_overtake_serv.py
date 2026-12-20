@@ -1,0 +1,147 @@
+"""CarrotServ glue of the lfa2 AutoOvertake feature, run against real cereal messages."""
+from openpilot.cereal import log
+from openpilot.selfdrive.carrot.auto_overtake import AutoOvertake
+from openpilot.selfdrive.carrot.auto_overtake_serv import AutoOvertakeServMixin
+
+
+class Serv(AutoOvertakeServMixin):
+  def __init__(self, settings=(True, 5, 5, 10, 3, 0)):
+    self.carrotCmdIndex, self.carrotCmd, self.carrotArg, self.debugText = 7, "", "", ""
+    self.vehicle_navi_tbt_active = False
+    self.vehicleNaviAtcSeparateSettings = True
+    self.auto_overtake_settings = settings
+    self.auto_overtake_settings_vnavi = (False, 5, 5, 10, 3, 0)
+
+
+class SM(dict):
+  def __init__(self, d):
+    super().__init__(d)
+    self.alive = dict.fromkeys(d, True)
+    self.valid = dict.fromkeys(d, True)
+
+
+def event(which):
+  e = log.Event.new_message()
+  e.init(which)
+  return getattr(e, which)
+
+
+def make_inputs():
+  cs = event('carState')
+  cs.vEgo = 90 / 3.6
+  cs.vCruise = 100
+  cs.cruiseState.enabled = True
+  cs.leftLaneLine = 10
+  cs.rightLaneLine = 10
+  cs.vehicleNaviCurrentLane = 2
+  cs.vehicleNaviLaneCount = 3
+  cc = event('carControl')
+  cc.latActive = True
+  cc.longActive = True
+  rs = event('radarState')
+  rs.leadOne.status = True
+  rs.leadOne.dRel = 35
+  rs.leadOne.vLead = 88 / 3.6
+  left = rs.init('leadsLeft', 1)
+  left[0].status = True
+  left[0].dRel = 70
+  left[0].vRel = 3
+  mv = event('modelV2')
+  mv.laneLineProbs = [0.9, 0.95, 0.95, 0.8]
+  mv.meta.laneChangeState = 'off'
+  mv.meta.laneChangeDirection = 'none'
+  return cs, SM({'carState': cs, 'carControl': cc, 'radarState': rs, 'modelV2': mv}), rs, mv
+
+
+def run(serv, sm, cs, now, frames):
+  for _ in range(frames):
+    now += 0.05
+    serv._update_auto_overtake(sm, cs, now, True, False, False)
+  return now
+
+
+def test_input_is_read_from_real_messages():
+  cs, sm, _, _ = make_inputs()
+  serv = Serv()
+  serv._init_auto_overtake()
+  inp = serv._overtake_input(sm, cs, 100.0, True, False, False)
+  assert inp.active and inp.lane == 2 and inp.left_line_raw == 10 and inp.lc_state == 'off'
+  assert inp.left_leads == ((70.0, 3.0),)
+
+
+def test_hold_release_and_boost_through_the_command_slot():
+  cs, sm, rs, mv = make_inputs()
+  serv = Serv()
+  now = run(serv, sm, cs, 100.0, 110)
+  assert (serv.carrotCmd, serv.carrotArg, serv.carrotCmdIndex) == ('OVERTAKE', 'LEFT', 107)
+  assert "OT:" in serv.debugText
+  mv.meta.laneChangeState = 'laneChangeStarting'
+  mv.meta.laneChangeDirection = 'left'
+  now = run(serv, sm, cs, now, 20)
+  mv.meta.laneChangeState = 'laneChangeFinishing'
+  now = run(serv, sm, cs, now, 1)
+  assert (serv.carrotCmd, serv.carrotArg) == ('OVERTAKE', 'NONE')
+  mv.meta.laneChangeState = 'off'
+  mv.meta.laneChangeDirection = 'none'
+  rs.leadOne.status = False
+  now = run(serv, sm, cs, now, 12)
+  assert (serv.carrotCmd, serv.carrotArg) == ('SPEED', '110')
+  # A foreign (app) command is not overwritten.
+  serv.carrotCmdIndex, serv.carrotCmd, serv.carrotArg = 5, 'DISPLAY', 'MAP'
+  cs.vCruise = 110
+  run(serv, sm, cs, now, 1)
+  assert serv.carrotCmd == 'DISPLAY'
+
+
+def test_disabled_feature_releases_a_held_request():
+  cs, sm, _, _ = make_inputs()
+  serv = Serv(settings=(False, 5, 5, 10, 3, 0))
+  serv.carrotCmd, serv.carrotArg = 'OVERTAKE', 'LEFT'
+  run(serv, sm, cs, 100.0, 1)
+  assert (serv.carrotCmd, serv.carrotArg) == ('OVERTAKE', 'NONE')
+
+
+def test_lazy_init_without_settings_stays_idle():
+  cs, sm, _, _ = make_inputs()
+  serv = Serv()
+  del serv.auto_overtake_settings, serv.auto_overtake_settings_vnavi
+  run(serv, sm, cs, 100.0, 1)
+  assert serv.overtake_status == 'idle' and serv.carrotCmd == ''
+
+
+def test_stock_navi_selects_its_own_settings():
+  cs, sm, _, _ = make_inputs()
+  serv = Serv()
+  serv.auto_overtake_settings_vnavi = (False, 7, 6, 5, 4, 2)
+  serv.vehicle_navi_tbt_active = True
+  run(serv, sm, cs, 100.0, 1)
+  assert not serv.auto_overtake.enabled and serv.auto_overtake.speed_diff_kph == 7
+  serv.vehicleNaviAtcSeparateSettings = False
+  run(serv, sm, cs, 100.0, 1)
+  assert serv.auto_overtake.enabled and isinstance(serv.auto_overtake, AutoOvertake)
+
+
+class NaviState:
+  external_navigation_active = False
+  xSpdType = 0
+  atcType = ""
+  xTurnInfo = 0
+  xDistToTurn = 0
+
+
+def test_enforcement_and_exit_guards():
+  seen = []
+
+  class S(NaviState, Serv):
+    def _update_auto_overtake(self, sm, CS, now, highway, enforcement, exit_near):
+      seen.append((enforcement, exit_near))
+
+  cs, sm, _, _ = make_inputs()
+  s = S()
+  s.update_auto_overtake(sm, cs, 1.0, True, False, False)
+  s.update_auto_overtake(sm, cs, 1.0, True, False, True)
+  s.atcType = "fork right"
+  s.update_auto_overtake(sm, cs, 1.0, True, False, False)
+  s.atcType, s.xTurnInfo, s.xDistToTurn = "", 7, 1500
+  s.update_auto_overtake(sm, cs, 1.0, True, True, False)
+  assert seen == [(False, False), (True, False), (False, True), (True, True)]

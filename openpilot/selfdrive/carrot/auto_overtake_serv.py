@@ -1,0 +1,132 @@
+"""CarrotServ side of the lfa2 AutoOvertake feature.
+
+Kept out of carrot_serv.py so upstream carrot-wip merges touch as few of its lines as possible; carrot_serv.py only
+inherits this mixin and calls read_auto_overtake_params() and update_auto_overtake().
+
+AutoOvertake shares carrotMan's single command slot (carrotCmdIndex/carrotCmd/carrotArg): it holds
+"OVERTAKE LEFT/RIGHT/NONE" level-triggered for DesireHelper and writes one-shot "SPEED <kph>" for cruise.
+"""
+from openpilot.selfdrive.carrot.auto_overtake import AutoOvertake, OvertakeInput
+
+OVERTAKE_EXIT_GUARD_M = 2000.0
+OVERTAKE_DISABLED = (False, 5, 5, 10, 3, 0)
+
+
+class AutoOvertakeServMixin:
+  def read_auto_overtake_params(self):
+    # Stock-navi guidance uses its own AutoOvertake values when ATC Settings Source is on.
+    self.auto_overtake_settings = self._read_overtake_settings("AutoOvertake")
+    self.auto_overtake_settings_vnavi = self._read_overtake_settings("VehicleNaviAtcOvertake")
+
+  def _read_overtake_settings(self, prefix):
+    return (
+      self._get_bool_param(prefix, False),
+      self._get_int_param(prefix + "SpeedDiff", 5),
+      self._get_int_param(prefix + "Time", 5),
+      self._get_int_param(prefix + "Boost", 10),
+      self._get_int_param(prefix + "ReturnDelay", 3),
+      self._get_int_param(prefix + "Enforcement", 0),
+    )
+
+  def _init_auto_overtake(self):
+    # Track which slot index AutoOvertake wrote, so writes by the app or ATC display are noticed.
+    self.auto_overtake = AutoOvertake()
+    self.overtake_cmd_index = -1
+    self.overtake_seen_index = getattr(self, "carrotCmdIndex", 0)
+    self.overtake_foreign_time = -1e9
+    self.overtake_status = "idle"
+    self.auto_overtake_settings = getattr(self, "auto_overtake_settings", OVERTAKE_DISABLED)
+    self.auto_overtake_settings_vnavi = getattr(self, "auto_overtake_settings_vnavi", OVERTAKE_DISABLED)
+
+  def _overtake_write(self, cmd, arg):
+    self.carrotCmdIndex += 100
+    self.carrotCmd = cmd
+    self.carrotArg = arg
+    self.overtake_cmd_index = self.overtake_seen_index = self.carrotCmdIndex
+
+  def update_auto_overtake(self, sm, CS, now, highway, legacy_sdi_active, rear_camera_holding):
+    """Called once per update_navi frame, right before _update_cmd()."""
+    enforcement = bool(
+      (legacy_sdi_active and self.xSpdType != 22) or rear_camera_holding or
+      (CS is not None and not self.external_navigation_active and
+       ((CS.speedLimit > 0 and CS.speedLimitDistance > 0) or getattr(CS, "vehicleNaviSectionActive", False))))
+    exit_near = bool(
+      ("left" in self.atcType or "right" in self.atcType) or
+      (self.xTurnInfo in (1, 2, 3, 4, 6, 7, 8) and -50 < self.xDistToTurn < OVERTAKE_EXIT_GUARD_M))
+    self._update_auto_overtake(sm, CS, now, highway, enforcement, exit_near)
+
+  def _update_auto_overtake(self, sm, CS, now, highway, enforcement, exit_near):
+    if not hasattr(self, "auto_overtake"):
+      self._init_auto_overtake()
+    ao = self.auto_overtake
+    vnavi = getattr(self, "vehicle_navi_tbt_active", False) and getattr(self, "vehicleNaviAtcSeparateSettings", False)
+    ao.set_params(*(self.auto_overtake_settings_vnavi if vnavi else self.auto_overtake_settings))
+    if self.carrotCmdIndex != self.overtake_seen_index:
+      # App, ATC display or another writer used the shared command slot.
+      self.overtake_seen_index = self.carrotCmdIndex
+      if self.carrotCmdIndex != self.overtake_cmd_index:
+        self.overtake_foreign_time = now
+    if not ao.enabled and ao.state == "idle" and not ao.boost_active:
+      self.overtake_status = "idle"
+      if self.carrotCmd == "OVERTAKE" and self.carrotArg != "NONE":
+        self._overtake_write("OVERTAKE", "NONE")
+      return
+    try:
+      inp = self._overtake_input(sm, CS, now, highway, enforcement, exit_near)
+    except (AttributeError, IndexError, TypeError, ValueError):
+      inp = OvertakeInput(now=now)  # unreadable inputs: inactive, every gate closed
+    out = ao.update(inp)
+    effective = self.carrotArg if self.carrotCmd == "OVERTAKE" else "NONE"
+    if out.lane != effective:
+      self._overtake_write("OVERTAKE", out.lane)
+    elif out.speed_kph is not None:
+      self._overtake_write("SPEED", str(int(out.speed_kph)))
+    self.overtake_status = out.status
+    if out.status != "idle":
+      self.debugText += f" OT:{out.status}"
+
+  def _overtake_input(self, sm, CS, now, highway, enforcement, exit_near):
+    if CS is None:
+      return OvertakeInput(now=now)
+    cc = sm['carControl']
+    radar = sm['radarState']
+    model = sm['modelV2']
+    fresh = all(sm.alive[k] and sm.valid[k] for k in ('carState', 'carControl', 'radarState', 'modelV2'))
+    errors = radar.radarErrors
+    radar_ok = fresh and not (errors.canError or errors.radarFault or errors.wrongConfig or errors.radarUnavailableTemporary)
+    probs = list(model.laneLineProbs)
+    lead = radar.leadOne
+
+    def side_leads(leads, single):
+      return tuple((float(l.dRel), float(l.vRel)) for l in (*leads, single) if l.status)
+
+    return OvertakeInput(
+      now=now,
+      active=bool(fresh and cc.latActive and cc.longActive and CS.cruiseState.enabled),
+      brake_pressed=bool(CS.brakePressed),
+      gas_pressed=bool(CS.gasPressed),
+      steering_pressed=bool(CS.steeringPressed),
+      blinker_on=bool(CS.leftBlinker or CS.rightBlinker),
+      v_ego=float(CS.vEgo),
+      v_cruise_kph=float(CS.vCruise),
+      highway=bool(highway),
+      lane=int(getattr(CS, "vehicleNaviCurrentLane", 0) or 0),
+      lane_count=int(getattr(CS, "vehicleNaviLaneCount", 0) or 0),
+      left_line_raw=int(getattr(CS, "leftLaneLine", -1)),
+      right_line_raw=int(getattr(CS, "rightLaneLine", -1)),
+      left_lane_prob=float(probs[0]) if probs else 0.0,
+      left_bsd=bool(CS.leftBlindspot),
+      right_bsd=bool(CS.rightBlindspot),
+      lead_status=bool(lead.status),
+      lead_d=float(lead.dRel),
+      lead_v=float(lead.vLead),
+      left_leads=side_leads(radar.leadsLeft, radar.leadLeft),
+      right_leads=side_leads(radar.leadsRight, radar.leadRight),
+      radar_ok=bool(radar_ok),
+      enforcement=bool(enforcement),
+      exit_near=bool(exit_near),
+      lc_state=str(model.meta.laneChangeState),
+      lc_dir=str(model.meta.laneChangeDirection),
+      slot_owned=self.carrotCmdIndex == self.overtake_cmd_index,
+      slot_quiet=now - self.overtake_foreign_time >= 0.5,
+    )
