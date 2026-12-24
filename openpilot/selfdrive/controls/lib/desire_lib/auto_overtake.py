@@ -15,6 +15,7 @@ from openpilot.selfdrive.controls.lib.desire_lib.constants import (
 
 OVERTAKE_ARGS = ("LEFT", "RIGHT", "RIGHT_NOW")  # RIGHT_NOW: oncoming traffic, return without waiting for the indicator
 SIGNAL_FLASHES = 3      # complete lamp flashes seen on the car before an AutoOvertake change moves
+SIGNAL_OFF_FLASHES = 5  # the indicator is released after this many, also when the change is still running
 MIN_LIT_FRAMES = 2      # shorter lamp glitches are not flashes
 
 
@@ -45,10 +46,11 @@ class AutoOvertakeDesireMixin:
       self.overtake_signalling = True
     if carrotMan.carrotArg == "RIGHT_NOW":
       return True
-    return self.overtake_flashes >= SIGNAL_FLASHES
+    return SIGNAL_FLASHES <= self.overtake_flashes < SIGNAL_OFF_FLASHES  # never start once the indicator is off again
 
   def _overtake_lamp(self, driver_enabled, carrotMan, lamp):
-    """Publish the indicator request (modelV2.meta.autoTurnSignal) before and throughout an AutoOvertake change.
+    """Publish the indicator request (modelV2.meta.autoTurnSignal) before and during an AutoOvertake change,
+    up to five flashes in total.
 
     The output side keeps every existing rule: AutoBlinkerControl=2, a verified indicator output, the driver's lever
     first, and our own lamp never read back as a driver request.
@@ -57,6 +59,7 @@ class AutoOvertakeDesireMixin:
                not driver_enabled and self._overtake_requested(carrotMan))
     if not waiting:
       self.overtake_signalling = False
+    if not waiting and not self.overtake_lane_change:
       self.overtake_flashes = self.overtake_lit_frames = 0
     elif lamp == (BLINKER_LEFT if self.lane_change_direction == LaneChangeDirection.left else BLINKER_RIGHT):
       self.overtake_lit_frames += 1
@@ -64,7 +67,8 @@ class AutoOvertakeDesireMixin:
       self.overtake_flashes += self.overtake_lit_frames >= MIN_LIT_FRAMES
       self.overtake_lit_frames = 0
     if waiting or self.overtake_lane_change:
-      self.auto_turn_signal = self.lane_change_direction
+      lit = self.overtake_flashes < SIGNAL_OFF_FLASHES
+      self.auto_turn_signal = self.lane_change_direction if lit else LaneChangeDirection.none
       self.auto_turn_signal_lane_change = True
 
   def _overtake_requested(self, carrotMan):

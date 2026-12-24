@@ -118,7 +118,7 @@ class TestDesireHelperAutoOvertake:
       car.blinkerLamp = side if self.lamp_frame % 14 < 7 else 0
       self.helper.update(car, SimpleNamespace(), True, lane_change_prob, self.carrot_man, SimpleNamespace(), atc_valid=True)
 
-  def test_moves_after_three_flashes_and_keeps_the_indicator_until_the_end(self):
+  def test_moves_after_three_flashes_and_stops_the_indicator_after_five(self):
     for arg, side, direction in (("LEFT", 1, log.LaneChangeDirection.left), ("RIGHT", 2, log.LaneChangeDirection.right)):
       self.setup_method()
       self.lamp_frame = -1
@@ -133,8 +133,14 @@ class TestDesireHelperAutoOvertake:
         frames += 1
       assert 14 * 2 + 7 < frames <= 14 * 2 + 10  # right after the third flash went dark
       assert self.helper.lane_change_state == log.LaneChangeState.laneChangeStarting
+      lit = 0
+      while self._signal() == direction:
+        assert self.helper.lane_change_state == log.LaneChangeState.laneChangeStarting
+        self._flash(1, side)
+        lit += 1
+      assert 24 <= lit <= 30  # two more flashes
       while self.helper.lane_change_state != log.LaneChangeState.off:
-        assert self._signal() == direction
+        assert self._signal() == log.LaneChangeDirection.none  # never lit again in this change
         if self.helper.lane_change_state == log.LaneChangeState.laneChangeFinishing:
           self.carrot_man.carrotArg = "NONE"
         self._flash(1, side, 0.0)
@@ -161,8 +167,12 @@ class TestDesireHelperAutoOvertake:
     self.helper._overtake_lamp_output = lambda: True
     self._run(30, 0.1)
     self.helper.left.lane_change_available = self.helper.left.lane_change_available_geom = False
-    self._flash(60, 1)
+    self._flash(90, 1)
     assert self.helper.lane_change_state == log.LaneChangeState.preLaneChange
+    assert self._signal() == log.LaneChangeDirection.none  # five flashes without a start
+    self.helper.left.lane_change_available = self.helper.left.lane_change_available_geom = True
+    self._flash(30, 1)
+    assert self.helper.lane_change_state == log.LaneChangeState.preLaneChange  # never moves unsignalled
 
   def test_oncoming_return_does_not_wait_for_the_indicator(self):
     self.helper.right.__dict__.update({k: v for k, v in self.helper.left.__dict__.items() if k != "name"})
