@@ -45,7 +45,7 @@ def make_inputs():
   rs.leadOne.vLead = 88 / 3.6
   left = rs.init('leadsLeft', 1)
   left[0].status = True
-  left[0].dRel = 70
+  left[0].dRel = 110  # faster car, more than 4 s ahead
   left[0].vRel = 3
   left[0].radarTrackId = 40
   mv = event('modelV2')
@@ -69,7 +69,7 @@ def test_input_is_read_from_real_messages():
   serv._init_auto_overtake()
   inp = serv._overtake_input(sm, cs, 100.0, True, False, False)
   assert inp.active and inp.lane == 2 and inp.left_line_raw == 10 and inp.lc_state == 'off'
-  assert inp.left_leads == ((70.0, 3.0),)
+  assert inp.left_leads == ((110.0, 3.0),)
 
 
 def test_hold_release_and_boost_through_the_command_slot():
@@ -303,7 +303,7 @@ def test_left_car_near_the_line_counts_but_the_lead_itself_does_not():
   serv = Serv()
   serv._init_auto_overtake()
   inp = serv._overtake_input(sm, cs, 100.0, True, False, False)
-  assert [d for d, _ in inp.left_leads] == [70.0, 45.0]
+  assert [d for d, _ in inp.left_leads] == [110.0, 45.0]
 
 
 def test_stock_scc_or_vision_is_not_side_radar():
@@ -347,6 +347,18 @@ def test_raw_tracks_follow_the_curve_and_skip_scc_clutter_and_the_lead():
   serv = Serv()
   serv._init_auto_overtake()
   inp = serv._overtake_input(sm, cs, 100.0, True, False, False)
-  assert [d for d, _ in inp.left_leads] == [70.0, 60.0, 50.0] and [d for d, _ in inp.right_leads] == [60.0]
+  assert [d for d, _ in inp.left_leads] == [110.0, 60.0, 50.0] and [d for d, _ in inp.right_leads] == [60.0]
   sm.valid['liveTracks'] = False
   assert not serv._overtake_input(sm, cs, 100.0, True, False, False).radar_ok
+
+
+def test_left_lane_car_is_still_seen_while_the_path_bends_into_its_lane():
+  cs, sm, _, mv = make_inputs()
+  mv.position.y = [0.0, -3.5, -3.5]
+  lines = mv.init('laneLines', 4)
+  for line, y in zip(lines, (-5.4, -1.8, 1.8, 5.4), strict=True):
+    line.x, line.y = [0.0, 60.0, 120.0], [y] * 3
+  add_tracks(sm, [(22, 3.5, 72, 'frontRadar')])
+  serv = Serv()
+  serv._init_auto_overtake()
+  assert (22.0, -5.0) in [(d, round(v, 3)) for d, v in serv._overtake_input(sm, cs, 100.0, True, False, False).left_leads]

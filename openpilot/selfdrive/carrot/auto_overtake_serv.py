@@ -158,7 +158,12 @@ class AutoOvertakeServMixin:
                         not (lead.status and abs(float(l.dRel) - float(lead.dRel)) < 6.0 and
                              abs(float(l.vLead) - float(lead.vLead)) < 3.0))
 
-    raw_left, raw_right, raw_seen = side_cars(sm['liveTracks'].points, list(model.position.x), list(model.position.y),
+    # Measure from the middle of our lane: the model path already bends into the left lane during the change.
+    center_x, center_y = list(model.position.x), list(model.position.y)
+    if len(model.laneLines) >= 3 and len(probs) >= 3 and min(probs[1], probs[2]) >= 0.5 and len(model.laneLines[1].x) >= 2:
+      center_x = list(model.laneLines[1].x)
+      center_y = [(a + b) / 2 for a, b in zip(model.laneLines[1].y, model.laneLines[2].y, strict=True)]
+    raw_left, raw_right, raw_seen = side_cars(sm['liveTracks'].points, center_x, center_y,
                                               float(CS.vEgo), float(lead.dRel) if lead.status else None, float(lead.vLead))
 
     return OvertakeInput(

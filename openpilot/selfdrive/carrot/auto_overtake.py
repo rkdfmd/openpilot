@@ -52,9 +52,8 @@ SET_SPEED_TOLERANCE_KPH = 1.5
 LEFT_LANE_PROB_MIN = 0.5
 # Known white dashed / inner-dashed only. Yellow (centre line), blue (bus-only lane), solid and unknown never.
 DASHED_LINES = (10, 15)
-LEFT_GAP_MIN_M = 20.0
-LEFT_GAP_TIME_S = 1.2
-LEFT_TTC_S = 8.0
+LEFT_EMPTY_MIN_M = 80.0         # no car at all this far ahead in the left lane, whatever its speed
+LEFT_EMPTY_TIME_S = 4.0
 LEFT_CLEAR_S = 1.5              # the left lane must stay free this long: a radar track can drop out for a moment
 MOVING_GAP_MIN_M = 15.0
 MOVING_TTC_S = 4.0
@@ -251,19 +250,17 @@ class AutoOvertake:
     return near and held_below and lead_slow
 
   def _left_front_block(self, inp):
-    """Why the left lane is no place to pass, or "": no room ahead, or a car there that is slow as well."""
+    """Why the left lane is no place to pass, or "": it must be empty ahead, and a slow car further on also counts."""
     slow_kph = inp.v_cruise_kph - self.speed_diff_kph + 2.0  # same limit as the car being passed
     for d, vr in inp.left_leads:
       if not _finite(d, vr):
         return "왼쪽차량"
       if d < 0:
         continue  # behind: blind spot and rear corner radar
-      if d < LEFT_GAP_MIN_M or (d < inp.v_ego * LEFT_GAP_TIME_S and vr < 2.0):
-        return "왼쪽차량"
-      if vr < 0 and d < -vr * LEFT_TTC_S:
-        return "왼쪽차량"
-      if d < max(60.0, inp.v_ego * 4.0) and (inp.v_ego + vr) * 3.6 <= slow_kph:
+      if (inp.v_ego + vr) * 3.6 <= slow_kph:
         return "왼쪽차로느림"
+      if d < max(LEFT_EMPTY_MIN_M, inp.v_ego * LEFT_EMPTY_TIME_S):
+        return "왼쪽차량"
     return ""
 
   def _left_blocked(self, inp):

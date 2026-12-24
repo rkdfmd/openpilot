@@ -122,6 +122,7 @@ def test_requires_motorway_speed_and_slow_lead():
     {"left_leads": ((60.0, -2.0),)},  # left lane equally slow ahead
     {"left_leads": ((80.0, 1.0),)},   # faster than the lead, but still well below the set speed
     {"left_leads": ((28.0, 1.5),)},   # about one second ahead
+    {"left_leads": ((70.0, 8.0),)},   # faster than us, but the lane is not empty
     {"side_radar": False},            # nothing could show a car in the left lane
     {"left_leads": ((10.0, 5.0),)},   # too close in the left lane
   )
@@ -429,7 +430,7 @@ def test_returns_when_the_slower_car_leaves_for_an_exit():
 
 
 def test_returns_when_the_slower_car_left_during_our_lane_change():
-  ao, inp = in_left_lane(left_leads=((80.0, 2.0),))  # side radar works on this car
+  ao, inp = in_left_lane(left_leads=((110.0, 3.0),))  # side radar works on this car
   out, _, inp = run(ao, inp, 5.0)
   assert out.lane == "NONE"
   out, _, _ = run(ao, inp, 1.6)
