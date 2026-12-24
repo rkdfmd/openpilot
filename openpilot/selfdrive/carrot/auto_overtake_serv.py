@@ -6,7 +6,7 @@ inherits this mixin and calls read_auto_overtake_params() and update_auto_overta
 AutoOvertake shares carrotMan's single command slot (carrotCmdIndex/carrotCmd/carrotArg): it holds
 "OVERTAKE LEFT/RIGHT/NONE" level-triggered for DesireHelper and writes one-shot "SPEED <kph>" for cruise.
 """
-from openpilot.selfdrive.carrot.auto_overtake import AutoOvertake, OvertakeInput
+from openpilot.selfdrive.carrot.auto_overtake import REASON_NO_SLOW_LEAD, AutoOvertake, OvertakeInput
 
 OVERTAKE_EXIT_GUARD_M = 2000.0
 OVERTAKE_DISABLED = (False, 5, 5, 10, 3, 0)
@@ -84,6 +84,9 @@ class AutoOvertakeServMixin:
     self.overtake_status = out.status
     if out.status != "idle":
       self.debugText += f" OT:{out.status}"
+    elif ao.block_reason != REASON_NO_SLOW_LEAD:
+      # Held up by a slower lead: show which gate is closed, next to the road name.
+      self.debugText += f" 추월대기:{ao.block_reason}" if ao.block_reason else " 추월준비"
 
   def _overtake_input(self, sm, CS, now, highway, enforcement, exit_near):
     if CS is None:

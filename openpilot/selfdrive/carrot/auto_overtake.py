@@ -48,6 +48,7 @@ RIGHT_TRACK_RANGE_M = 60.0
 RIGHT_TRACK_PASSED_M = 12.0
 RIGHT_TRACK_JUMP_M = 15.0
 MAX_SET_SPEED_KPH = 199
+REASON_NO_SLOW_LEAD = "느린앞차없음"
 
 
 def _finite(*values):
@@ -105,6 +106,7 @@ class AutoOvertake:
     self.oncoming_until = 0.0
     self.last_cmd_time = -math.inf
     self.last_event = ""
+    self.block_reason = ""        # why an idle AutoOvertake cannot start
     # boost bookkeeping survives the maneuver so an aborted pass still restores
     self.original_kph = 0.0
     self.boost_active = False
@@ -153,6 +155,7 @@ class AutoOvertake:
 
   def _finish(self, inp, success, reason):
     self.last_event = reason
+    self.block_reason = REASON_NO_SLOW_LEAD  # re-evaluated on the next idle frame
     if self.boost_active:
       self.restore_pending = True
     self.cooldown_until = inp.now + (COOLDOWN_SUCCESS_S if success else COOLDOWN_ABORT_S)
@@ -264,22 +267,38 @@ class AutoOvertake:
       speed_cmd = self._update_restore(inp)
     return OvertakeOutput(lane=self.lane, speed_kph=speed_cmd, status=self.state)
 
+  def _idle_block_reason(self, inp):
+    """First closed start gate as a short on-screen label, or "" when a pass may start."""
+    now = inp.now
+    checks = (
+      (self.enabled, "꺼짐"),
+      (_finite(inp.v_ego, inp.v_cruise_kph) and self._slow_lead(inp), REASON_NO_SLOW_LEAD),
+      (inp.active, "제어꺼짐"),
+      (_finite(inp.v_ego, inp.v_cruise_kph) and inp.v_ego * 3.6 >= MIN_SPEED_KPH and
+       inp.v_cruise_kph >= MIN_SPEED_KPH, "60km/h미만"),
+      (inp.highway, "고속도로아님"),
+      (not inp.exit_near, "분기2km이내"),
+      (inp.left_line_raw > 0, "차선정보없음"),
+      (inp.left_line_raw in DASHED_LINES, f"왼쪽차선{inp.left_line_raw}"),
+      (self._lane_position_ok(inp), "1차로"),
+      (_finite(inp.left_lane_prob) and inp.left_lane_prob >= LEFT_LANE_PROB_MIN, "왼쪽차로인식"),
+      (inp.radar_ok, "레이더"),
+      (not inp.left_bsd, "왼쪽BSD"),
+      (self._left_front_ok(inp), "왼쪽차량"),
+      (self.enforcement_mode != 0 or not inp.enforcement, "단속구간"),
+      (now >= self.oncoming_until, "마주오는차"),
+      (now >= self.cooldown_until, "재시도대기"),
+      (not (inp.brake_pressed or inp.gas_pressed or inp.steering_pressed or inp.blinker_on), "운전자조작"),
+      (inp.lc_state == LC_OFF, "차로변경중"),
+      (not self.boost_active, "속도복귀중"),
+      (inp.slot_quiet, "다른명령"),
+    )
+    return next((reason for ok, reason in checks if not ok), "")
+
   def _update_idle(self, inp):
     now = inp.now
-    v_kph = inp.v_ego * 3.6
-    eligible = (
-      self.enabled and inp.active and not inp.brake_pressed and not inp.gas_pressed and not inp.steering_pressed and
-      not inp.blinker_on and inp.highway and _finite(inp.v_ego, inp.v_cruise_kph) and
-      v_kph >= MIN_SPEED_KPH and inp.v_cruise_kph >= MIN_SPEED_KPH and
-      self._lane_position_ok(inp) and inp.left_line_raw in DASHED_LINES and
-      _finite(inp.left_lane_prob) and inp.left_lane_prob >= LEFT_LANE_PROB_MIN and
-      not inp.left_bsd and inp.radar_ok and not inp.exit_near and
-      now >= self.oncoming_until and now >= self.cooldown_until and
-      (self.enforcement_mode != 0 or not inp.enforcement) and
-      inp.lc_state == LC_OFF and not self.boost_active and inp.slot_quiet and
-      self._slow_lead(inp) and self._left_front_ok(inp)
-    )
-    if not eligible:
+    self.block_reason = self._idle_block_reason(inp)
+    if self.block_reason:
       self.cond_since = None
       return
     if self.cond_since is None:

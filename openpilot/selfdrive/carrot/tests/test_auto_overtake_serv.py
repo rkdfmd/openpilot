@@ -145,3 +145,21 @@ def test_enforcement_and_exit_guards():
   s.atcType, s.xTurnInfo, s.xDistToTurn = "", 7, 1500
   s.update_auto_overtake(sm, cs, 1.0, True, True, False)
   assert seen == [(False, False), (True, False), (False, True), (True, True)]
+
+
+def test_block_reason_is_shown_only_behind_a_slow_lead():
+  def text(change=lambda cs, rs: None, highway=True, exit_near=False):
+    cs, sm, rs, _ = make_inputs()
+    change(cs, rs)
+    serv = Serv()
+    serv._update_auto_overtake(sm, cs, 100.0, highway, False, exit_near)
+    assert serv.carrotCmd == ""
+    return serv.debugText
+
+  assert text() == " 추월준비"
+  assert text(highway=False) == " 추월대기:고속도로아님"
+  assert text(exit_near=True) == " 추월대기:분기2km이내"
+  assert text(lambda cs, rs: setattr(cs, 'leftLaneLine', 0)) == " 추월대기:차선정보없음"
+  assert text(lambda cs, rs: setattr(cs, 'leftLaneLine', 21)) == " 추월대기:왼쪽차선21"
+  assert text(lambda cs, rs: setattr(cs, 'leftBlindspot', True)) == " 추월대기:왼쪽BSD"
+  assert text(lambda cs, rs: setattr(rs.leadOne, 'status', False)) == ""
