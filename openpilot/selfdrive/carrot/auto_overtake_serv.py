@@ -102,7 +102,9 @@ class AutoOvertakeServMixin:
     elif out.speed_kph is not None:
       self._overtake_write("SPEED", str(int(out.speed_kph)))
     self.overtake_status = out.status
-    if out.status != "idle":
+    if out.status == "pass" and ao.return_reason is not None:
+      self.debugText += f" 복귀대기:{ao.return_reason}" if ao.return_reason else " 복귀준비"
+    elif out.status != "idle":
       self.debugText += f" OT:{out.status}"
     elif ao.block_reason != REASON_NO_SLOW_LEAD:
       # Held up by a slower lead: show which gate is closed, next to the road name.

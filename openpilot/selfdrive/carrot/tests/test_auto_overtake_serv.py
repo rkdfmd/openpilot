@@ -212,3 +212,15 @@ def test_far_guidance_never_blocks_a_pass():
     assert near.carrotCmd == "" and near.debugText == " 추월대기:분기1.4km앞"
   assert run_at("fork right", 4, 300).carrotCmd == ""
   assert run_at("atc right", 2, 0).debugText == " 추월대기:분기2km이내"
+
+
+def test_return_status_is_shown_while_passing():
+  cs, sm, _, _ = make_inputs()
+  serv = Serv()
+  serv._init_auto_overtake()
+  out = type("Out", (), {"lane": "NONE", "speed_kph": None, "status": "pass"})()
+  serv.auto_overtake.update = lambda inp: out
+  for reason, text in ((None, " OT:pass"), ("오른쪽차량", " 복귀대기:오른쪽차량"), ("", " 복귀준비")):
+    serv.debugText, serv.auto_overtake.return_reason = "", reason
+    serv._update_auto_overtake(sm, cs, 100.0, True, False, False)
+    assert serv.debugText == text

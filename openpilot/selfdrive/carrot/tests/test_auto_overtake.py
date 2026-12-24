@@ -230,6 +230,8 @@ def test_no_automatic_return_over_solid_line_then_timeout():
   inp = boost(ao, replace(inp, lead_status=False, right_line_raw=11))
   out, _, inp = run(ao, replace(inp, right_bsd=True), 2.0)
   out, speeds, inp = run(ao, replace(inp, right_bsd=False), 40.0)
+  assert ao.state == PASSING and ao.return_reason == "오른쪽차선11"
+  out, speeds, inp = run(ao, inp, 80.0)
   assert ao.state == IDLE and out.lane == "NONE"  # stays in lane, driver decides
   assert speeds[-1:] == [100]
 
@@ -398,3 +400,56 @@ def test_green_status_is_not_shown_while_the_lead_time_is_counting():
   _, _, inp = run(ao, replace(inp, lead_status=False), 0.1)
   out, _, _ = run(ao, replace(inp, lead_status=True), 4.5)  # a lost lead counts again from zero
   assert out.lane == "NONE" and ao.block_reason == "앞차확인1초"
+
+
+def in_left_lane(**kw):
+  """Passing, with nothing recorded about the slower car yet."""
+  ao = make(boost=0)
+  inp = start_overtake(ao)
+  _, inp = complete_change(ao, replace(inp, **kw), "left")
+  assert ao.state == PASSING
+  return ao, replace(inp, lead_status=False)
+
+
+def test_returns_when_the_slower_car_leaves_for_an_exit():
+  ao, inp = in_left_lane()
+  out, _, inp = run(ao, replace(inp, right_leads=((35.0, -0.5),)), 3.0)
+  assert out.lane == "NONE" and ao.return_reason is None
+  out, _, inp = run(ao, replace(inp, right_leads=()), 3.8)  # it may only be hidden: wait 4 s
+  assert out.lane == "NONE" and ao.return_reason is None
+  out, _, inp = run(ao, inp, 0.7)
+  assert out.lane == "RIGHT" and ao.state == CHANGE_RIGHT
+
+
+def test_returns_when_the_slower_car_left_during_our_lane_change():
+  ao, inp = in_left_lane(left_leads=((80.0, 2.0),))  # side radar works on this car
+  out, _, inp = run(ao, inp, 5.0)
+  assert out.lane == "NONE"
+  out, _, _ = run(ao, inp, 1.6)
+  assert out.lane == "RIGHT"
+
+
+def test_empty_right_lane_means_nothing_without_side_radar_or_with_a_car_ahead():
+  ao, inp = in_left_lane()
+  out, _, _ = run(ao, inp, 30.0)
+  assert ao.state == PASSING and out.lane == "NONE"
+  ao, inp = in_left_lane()
+  out, _, _ = run(ao, replace(inp, right_leads=((80.0, -0.5),)), 30.0)
+  assert ao.state == PASSING and out.lane == "NONE"
+  ao, inp = in_left_lane()
+  _, _, inp = run(ao, replace(inp, right_leads=((35.0, -0.5),)), 1.0)
+  out, _, _ = run(ao, replace(inp, right_leads=(), radar_ok=False), 30.0)
+  assert ao.state == PASSING and out.lane == "NONE"
+
+
+def test_return_starts_within_a_second_after_a_solid_right_line():
+  ao, inp = in_left_lane(right_line_raw=11)
+  _, _, inp = run(ao, replace(inp, right_bsd=True), 1.0)
+  out, _, inp = run(ao, replace(inp, right_bsd=False), 1.0)
+  assert ao.return_reason == "오른쪽차선11"
+  out, _, inp = run(ao, inp, 4.0)
+  assert out.lane == "NONE"
+  out, _, inp = run(ao, replace(inp, right_line_raw=10), 0.1)
+  assert out.lane == "NONE" and ao.return_reason == ""  # green
+  out, _, _ = run(ao, inp, 0.4)
+  assert out.lane == "RIGHT"

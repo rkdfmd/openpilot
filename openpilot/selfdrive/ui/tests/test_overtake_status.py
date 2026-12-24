@@ -10,6 +10,8 @@ from openpilot.selfdrive.ui.onroad import overtake_status as mod  # noqa: E402
 def test_status_is_read_from_the_road_name():
   assert mod.overtake_status("경부고속도로 추월대기:분기2km이내") == "추월 대기: 분기2km이내"
   assert mod.overtake_status("추월준비") == "추월 준비"
+  assert mod.overtake_status("경부고속도로 복귀대기:오른쪽차선11") == "복귀 대기: 오른쪽차선11"
+  assert mod.overtake_status("경부고속도로 복귀준비") == "복귀 준비"
   assert mod.overtake_status("경부고속도로 OT:left") == "추월: 왼쪽 이동"
   assert mod.overtake_status("경부고속도로 OT:pass") == "추월 중"
   assert mod.overtake_status("경부고속도로") == mod.overtake_status("") == ""
