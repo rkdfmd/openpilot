@@ -163,3 +163,27 @@ def test_block_reason_is_shown_only_behind_a_slow_lead():
   assert text(lambda cs, rs: setattr(cs, 'leftLaneLine', 21)) == " 추월대기:왼쪽차선21"
   assert text(lambda cs, rs: setattr(cs, 'leftBlindspot', True)) == " 추월대기:왼쪽BSD"
   assert text(lambda cs, rs: setattr(rs.leadOne, 'status', False)) == ""
+
+
+def test_highway_falls_back_to_stock_navi_only_without_an_explicit_external_class(monkeypatch):
+  from openpilot.selfdrive.carrot import auto_overtake_serv as mod
+  cs, sm, _, _ = make_inputs()
+  cs.canValid = True
+  serv = Serv()
+  serv.carrot_navi_active, serv.roadcate, legacy = True, 8, [False]
+  serv._external_route_connected = lambda: serv.carrot_navi_active or legacy[0]
+  navi = [None]
+  monkeypatch.setattr(mod, 'navi_motorway', lambda sm, now: navi[0])
+
+  assert not serv._overtake_highway(sm, cs, 100.0, False)   # nobody reports a motorway
+  cs.vehicleNaviControlledAccessRoad = True
+  assert serv._overtake_highway(sm, cs, 100.0, False)       # app has no road class: stock navi decides
+  navi[0] = False
+  assert not serv._overtake_highway(sm, cs, 100.0, False)   # app says it is not a motorway
+  serv.carrot_navi_active, legacy[0] = False, True
+  assert serv._overtake_highway(sm, cs, 100.0, False)
+  serv.roadcate = 2
+  assert not serv._overtake_highway(sm, cs, 100.0, False)   # explicit national road
+  serv.roadcate, cs.canValid = 8, False
+  assert not serv._overtake_highway(sm, cs, 100.0, False)
+  assert serv._overtake_highway(sm, cs, 100.0, True)

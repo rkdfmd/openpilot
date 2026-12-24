@@ -7,6 +7,7 @@ AutoOvertake shares carrotMan's single command slot (carrotCmdIndex/carrotCmd/ca
 "OVERTAKE LEFT/RIGHT/NONE" level-triggered for DesireHelper and writes one-shot "SPEED <kph>" for cruise.
 """
 from openpilot.selfdrive.carrot.auto_overtake import REASON_NO_SLOW_LEAD, AutoOvertake, OvertakeInput
+from openpilot.selfdrive.carrot.signal_road_policy import navi_motorway
 
 OVERTAKE_EXIT_GUARD_M = 2000.0
 OVERTAKE_DISABLED = (False, 5, 5, 10, 3, 0)
@@ -44,6 +45,22 @@ class AutoOvertakeServMixin:
     self.carrotArg = arg
     self.overtake_cmd_index = self.overtake_seen_index = self.carrotCmdIndex
 
+  def _overtake_highway(self, sm, CS, now, highway):
+    """External navi's explicit road class wins; without one, use the fresh stock-navi motorway class.
+
+    The ATC highway flag is False both for "not a motorway" and for "the app sent no road class". Only the first
+    may rule out a pass, or a connected app without road data would disable AutoOvertake on every motorway.
+    """
+    if highway:
+      return True
+    if self.carrot_navi_active:
+      if navi_motorway(sm, now) is False:
+        return False
+    elif self._external_route_connected() and self.roadcate not in (0, 1, 8):
+      return False  # 0/1 without a fresh highway time, and the reset value 8, carry no road class
+    return bool(CS is not None and sm.valid['carState'] and CS.canValid and
+                (getattr(CS, "vehicleNaviControlledAccessRoad", False) or getattr(CS, "naviMotorway", False)))
+
   def update_auto_overtake(self, sm, CS, now, highway, legacy_sdi_active, rear_camera_holding):
     """Called once per update_navi frame, right before _update_cmd()."""
     enforcement = bool(
@@ -53,7 +70,7 @@ class AutoOvertakeServMixin:
     exit_near = bool(
       ("left" in self.atcType or "right" in self.atcType) or
       (self.xTurnInfo in (1, 2, 3, 4, 6, 7, 8) and -50 < self.xDistToTurn < OVERTAKE_EXIT_GUARD_M))
-    self._update_auto_overtake(sm, CS, now, highway, enforcement, exit_near)
+    self._update_auto_overtake(sm, CS, now, self._overtake_highway(sm, CS, now, highway), enforcement, exit_near)
 
   def _update_auto_overtake(self, sm, CS, now, highway, enforcement, exit_near):
     if not hasattr(self, "auto_overtake"):
