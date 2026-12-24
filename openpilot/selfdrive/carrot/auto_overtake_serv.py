@@ -10,6 +10,9 @@ from openpilot.selfdrive.carrot.auto_overtake import REASON_EXIT_NEAR, REASON_NO
 from openpilot.selfdrive.carrot.signal_road_policy import navi_motorway
 
 OVERTAKE_EXIT_GUARD_M = 2000.0
+# radarState side leads are everything beyond 1.8 m from our path: an exit ramp, two lanes over, even a guardrail.
+# Only the next lane decides the return. DesireHelper still checks every side track before the car moves.
+NEXT_LANE_MAX_M = 5.5
 OVERTAKE_DISABLED = (False, 5, 5, 10, 3, 0)
 
 
@@ -125,8 +128,9 @@ class AutoOvertakeServMixin:
     probs = list(model.laneLineProbs)
     lead = radar.leadOne
 
-    def side_leads(leads, single):
-      return tuple((float(l.dRel), float(l.vRel)) for l in (*leads, single) if l.status)
+    def side_leads(leads, single, max_offset=float("inf")):
+      return tuple((float(l.dRel), float(l.vRel)) for l in (*leads, single)
+                   if l.status and not abs(float(l.dPath)) > max_offset)
 
     return OvertakeInput(
       now=now,
@@ -149,7 +153,8 @@ class AutoOvertakeServMixin:
       lead_d=float(lead.dRel),
       lead_v=float(lead.vLead),
       left_leads=side_leads(radar.leadsLeft, radar.leadLeft),
-      right_leads=side_leads(radar.leadsRight, radar.leadRight),
+      right_leads=side_leads(radar.leadsRight, radar.leadRight, NEXT_LANE_MAX_M),
+      side_radar=any(l.status for l in (*radar.leadsLeft, *radar.leadsRight)),
       radar_ok=bool(radar_ok),
       enforcement=bool(enforcement),
       exit_near=bool(exit_near),

@@ -224,3 +224,14 @@ def test_return_status_is_shown_while_passing():
     serv.debugText, serv.auto_overtake.return_reason = "", reason
     serv._update_auto_overtake(sm, cs, 100.0, True, False, False)
     assert serv.debugText == text
+
+
+def test_exit_ramp_and_guardrail_are_not_in_the_next_lane():
+  cs, sm, rs, _ = make_inputs()
+  right = rs.init('leadsRight', 3)
+  for lead, (d, vr, offset) in zip(right, ((40, -6, -8.5), (30, -25, -7.0), (60, -1, -3.6)), strict=True):
+    lead.status, lead.dRel, lead.vRel, lead.dPath = True, d, vr, offset
+  serv = Serv()
+  serv._init_auto_overtake()
+  inp = serv._overtake_input(sm, cs, 100.0, True, False, False)
+  assert inp.right_leads == ((60.0, -1.0),) and inp.side_radar

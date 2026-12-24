@@ -414,9 +414,9 @@ def in_left_lane(**kw):
 def test_returns_when_the_slower_car_leaves_for_an_exit():
   ao, inp = in_left_lane()
   out, _, inp = run(ao, replace(inp, right_leads=((35.0, -0.5),)), 3.0)
-  assert out.lane == "NONE" and ao.return_reason is None
+  assert out.lane == "NONE" and ao.return_reason == "느린차35m"
   out, _, inp = run(ao, replace(inp, right_leads=()), 3.8)  # it may only be hidden: wait 4 s
-  assert out.lane == "NONE" and ao.return_reason is None
+  assert out.lane == "NONE" and ao.return_reason == "옆차확인1초"
   out, _, inp = run(ao, inp, 0.7)
   assert out.lane == "RIGHT" and ao.state == CHANGE_RIGHT
 
@@ -453,3 +453,23 @@ def test_return_starts_within_a_second_after_a_solid_right_line():
   assert out.lane == "NONE" and ao.return_reason == ""  # green
   out, _, _ = run(ao, inp, 0.4)
   assert out.lane == "RIGHT"
+
+
+def test_busy_right_lane_at_the_set_speed_does_not_hold_the_return():
+  ao, inp = in_left_lane()
+  _, _, inp = run(ao, replace(inp, right_leads=((35.0, -0.5),)), 1.0)
+  # the slow car took the exit; the next one 50 m ahead drives at the original set speed, we are boosted to 110
+  out, _, _ = run(ao, replace(inp, v_ego=110 * KPH, right_leads=((50.0, -10 * KPH),)), 4.5)
+  assert out.lane == "RIGHT"
+
+
+def test_unaccepted_return_is_tried_again():
+  ao, inp = in_left_lane()
+  _, _, inp = run(ao, replace(inp, right_bsd=True), 1.0)
+  out, _, inp = run(ao, replace(inp, right_bsd=False), 3.2)
+  assert out.lane == "RIGHT"
+  lanes = []
+  for _ in range(int(14 / DT)):
+    out, _, inp = run(ao, inp, DT)
+    lanes.append(out.lane)
+  assert "NONE" in lanes and lanes[-1] == "RIGHT" and ao.state == CHANGE_RIGHT
