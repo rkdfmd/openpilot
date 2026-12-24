@@ -98,6 +98,11 @@ nav_type_mapping = {
 import collections
 
 COUNTDOWN_NEW_TARGET_MIN_JUMP_M = 20.0
+# lfa2: slowing and lane changes may start up to 100 m earlier. Turn steering, the published distance and everything
+# that derives from it (turn lamp, countdown, turn classification) stay within 30 m, or the car would steer or
+# finish its indicator far before the junction. DesireHelper undoes the same 30 m for measured exit positions.
+ATC_DIST_OFFSET_MAX_M = 100
+ATC_STEER_OFFSET_MAX_M = 30
 # Adaptive ATC speed on freeways and their IC/JC ramps (used when no fixed highway ATC speed is set).
 # A fork used to take the posted limit as its target, i.e. the ramp's 40 km/h sign: 00000380/0000039c/000003a2
 # dropped 68-79 km/h to 40-50 km/h at forks whose road afterwards was nearly straight (max lateral accel
@@ -381,13 +386,13 @@ class CarrotServ(AutoOvertakeServMixin):
     self.autoTurnMapChange = self.params.get_int("AutoTurnMapChange")
     self.autoTurnControl = self.params.get_int("AutoTurnControl")
     self.autoTurnControlTurnEnd = self.params.get_int("AutoTurnControlTurnEnd")
-    self.autoTurnDistOffset = min(30, max(0, self._get_int_param("AutoTurnDistOffset", 0)))
+    self.autoTurnDistOffset = min(ATC_DIST_OFFSET_MAX_M, max(0, self._get_int_param("AutoTurnDistOffset", 0)))
     self.vehicleNaviAtcSeparateSettings = self._get_bool_param("VehicleNaviAtcSeparateSettings", False)
     self.vehicleNaviAtcMode = self._get_int_param("VehicleNaviAtcMode", 0)
     self.vehicleNaviAtcTurnSpeed = self._get_int_param("VehicleNaviAtcTurnSpeed", 20)
     self.vehicleNaviAtcHighwaySpeed = min(120, max(0, self._get_int_param("VehicleNaviAtcHighwaySpeed", 0)))
     self.vehicleNaviAtcTurnEnd = self._get_int_param("VehicleNaviAtcTurnEnd", 6)
-    self.vehicleNaviAtcDistOffset = min(30, max(0, self._get_int_param("VehicleNaviAtcDistOffset", 0)))
+    self.vehicleNaviAtcDistOffset = min(ATC_DIST_OFFSET_MAX_M, max(0, self._get_int_param("VehicleNaviAtcDistOffset", 0)))
     self.vehicleNaviAtcMapChange = self._get_bool_param("VehicleNaviAtcMapChange", False)
     self.read_auto_overtake_params()  # lfa2
     #self.autoNaviSpeedDecelRate = float(self.params.get_int("AutoNaviSpeedDecelRate")) * 0.01
@@ -1654,7 +1659,7 @@ class CarrotServ(AutoOvertakeServMixin):
       latch[2] = True
     return latch[2]
 
-  def _atc_offset_dist(self, dist, turn_info):
+  def _atc_offset_dist(self, dist, turn_info, limit=ATC_DIST_OFFSET_MAX_M):
     """Distance to a guided turn, shortened by the ATC distance offset so ATC acts that many metres earlier."""
     if self._use_vehicle_navi_atc_settings():
       offset = getattr(self, "vehicleNaviAtcDistOffset", 0)
@@ -1662,7 +1667,7 @@ class CarrotServ(AutoOvertakeServMixin):
       offset = getattr(self, "autoTurnDistOffset", 0)
     if offset <= 0 or turn_info is None or turn_info <= 0:
       return dist
-    return dist - offset
+    return dist - min(offset, limit)
 
   def update_auto_turn(self, v_ego_kph, sm, x_turn_info, x_dist_to_turn, check_steer=False, *, highway=False,
                        controlled_access=None):
@@ -1725,6 +1730,7 @@ class CarrotServ(AutoOvertakeServMixin):
     mapping = turn_info_mapping.get(x_turn_info, default_mapping)
     # Stage and braking timing use the offset distance; measured stock positions above keep the raw distance.
     x_timing_dist = self._atc_offset_dist(x_dist_to_turn, x_turn_info)
+    x_steer_dist = self._atc_offset_dist(x_dist_to_turn, x_turn_info, ATC_STEER_OFFSET_MAX_M)
 
     atc_type = mapping["type"]
     atc_speed = mapping["speed"]
@@ -1738,7 +1744,7 @@ class CarrotServ(AutoOvertakeServMixin):
     else:
       if check_steer:
         self.atc_activate_count = max(0, self.atc_activate_count + 1)
-      if atc_type in ["turn left", "turn right"] and x_timing_dist > start_turn_dist:
+      if atc_type in ["turn left", "turn right"] and x_steer_dist > start_turn_dist:
         atc_type = "atc left" if atc_type == "turn left" else "atc right"
 
     if map_change > 0 and check_steer:
@@ -2114,7 +2120,7 @@ class CarrotServ(AutoOvertakeServMixin):
     # Stock navi also knows when the car is on an IC/JC ramp (LinkClass 2/3), where forks carry ramp speed signs.
     atc_controlled_access = bool(atc_highway or (self.vehicle_navi_tbt_active and sm.valid['carState'] and
                                                  getattr(CS, "vehicleNaviCurveRoadAllowed", False)))
-    atc_dist_to_turn = self._atc_offset_dist(self.xDistToTurn, self.xTurnInfo)
+    atc_dist_to_turn = self._atc_offset_dist(self.xDistToTurn, self.xTurnInfo, ATC_STEER_OFFSET_MAX_M)
     atc_desired, self.atcType, self.atcSpeed, self.atcDist = self.update_auto_turn(
       v_ego * 3.6, sm, self.xTurnInfo, self.xDistToTurn, True, highway=atc_highway,
       controlled_access=atc_controlled_access)

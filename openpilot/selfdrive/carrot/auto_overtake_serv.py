@@ -58,7 +58,7 @@ class AutoOvertakeServMixin:
         return False
     elif self._external_route_connected() and self.roadcate not in (0, 1, 8):
       return False  # 0/1 without a fresh highway time, and the reset value 8, carry no road class
-    return bool(CS is not None and sm.valid['carState'] and CS.canValid and
+    return bool(CS is not None and sm.valid['carState'] and getattr(CS, "canValid", False) and
                 (getattr(CS, "vehicleNaviControlledAccessRoad", False) or getattr(CS, "naviMotorway", False)))
 
   def update_auto_overtake(self, sm, CS, now, highway, legacy_sdi_active, rear_camera_holding):
