@@ -6,7 +6,7 @@ inherits this mixin and calls read_auto_overtake_params() and update_auto_overta
 AutoOvertake shares carrotMan's single command slot (carrotCmdIndex/carrotCmd/carrotArg): it holds
 "OVERTAKE LEFT/RIGHT/NONE" level-triggered for DesireHelper and writes one-shot "SPEED <kph>" for cruise.
 """
-from openpilot.selfdrive.carrot.auto_overtake import REASON_NO_SLOW_LEAD, AutoOvertake, OvertakeInput
+from openpilot.selfdrive.carrot.auto_overtake import REASON_EXIT_NEAR, REASON_NO_SLOW_LEAD, AutoOvertake, OvertakeInput
 from openpilot.selfdrive.carrot.signal_road_policy import navi_motorway
 
 OVERTAKE_EXIT_GUARD_M = 2000.0
@@ -67,8 +67,11 @@ class AutoOvertakeServMixin:
       (legacy_sdi_active and self.xSpdType != 22) or rear_camera_holding or
       (CS is not None and not self.external_navigation_active and
        ((CS.speedLimit > 0 and CS.speedLimitDistance > 0) or getattr(CS, "vehicleNaviSectionActive", False))))
+    # "fork right prepare" is published for the next guidance at any distance, even 40 km ahead: only the executing
+    # ATC types count here, and the distance decides the rest.
+    atc_executing = "prepare" not in self.atcType and ("left" in self.atcType or "right" in self.atcType)
     exit_near = bool(
-      ("left" in self.atcType or "right" in self.atcType) or
+      atc_executing or
       (self.xTurnInfo in (1, 2, 3, 4, 6, 7, 8) and -50 < self.xDistToTurn < OVERTAKE_EXIT_GUARD_M))
     self._update_auto_overtake(sm, CS, now, self._overtake_highway(sm, CS, now, highway), enforcement, exit_near)
 
@@ -103,7 +106,10 @@ class AutoOvertakeServMixin:
       self.debugText += f" OT:{out.status}"
     elif ao.block_reason != REASON_NO_SLOW_LEAD:
       # Held up by a slower lead: show which gate is closed, next to the road name.
-      self.debugText += f" 추월대기:{ao.block_reason}" if ao.block_reason else " 추월준비"
+      reason = ao.block_reason
+      if reason == REASON_EXIT_NEAR and getattr(self, "xDistToTurn", 0) > 0:
+        reason = f"분기{self.xDistToTurn / 1000:.1f}km앞"
+      self.debugText += f" 추월대기:{reason}" if reason else " 추월준비"
 
   def _overtake_input(self, sm, CS, now, highway, enforcement, exit_near):
     if CS is None:

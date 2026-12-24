@@ -49,6 +49,7 @@ RIGHT_TRACK_PASSED_M = 12.0
 RIGHT_TRACK_JUMP_M = 15.0
 MAX_SET_SPEED_KPH = 199
 REASON_NO_SLOW_LEAD = "느린앞차없음"
+REASON_EXIT_NEAR = "분기2km이내"
 
 
 def _finite(*values):
@@ -277,7 +278,7 @@ class AutoOvertake:
       (_finite(inp.v_ego, inp.v_cruise_kph) and inp.v_ego * 3.6 >= MIN_SPEED_KPH and
        inp.v_cruise_kph >= MIN_SPEED_KPH, "60km/h미만"),
       (inp.highway, "고속도로아님"),
-      (not inp.exit_near, "분기2km이내"),
+      (not inp.exit_near, REASON_EXIT_NEAR),
       (inp.left_line_raw > 0, "차선정보없음"),
       (inp.left_line_raw in DASHED_LINES, f"왼쪽차선{inp.left_line_raw}"),
       (self._lane_position_ok(inp), "1차로"),

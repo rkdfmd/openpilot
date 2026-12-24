@@ -187,3 +187,28 @@ def test_highway_falls_back_to_stock_navi_only_without_an_explicit_external_clas
   serv.roadcate, cs.canValid = 8, False
   assert not serv._overtake_highway(sm, cs, 100.0, False)
   assert serv._overtake_highway(sm, cs, 100.0, True)
+
+
+def test_far_guidance_never_blocks_a_pass():
+  """The real ATC type is "<side> prepare" for the next guidance at any distance."""
+  def run_at(atc_type, turn, dist):
+    cs, sm, _, _ = make_inputs()
+    cs.canValid = True
+    serv = Serv()
+    serv.carrot_navi_active, serv.roadcate, serv.external_navigation_active, serv.xSpdType = False, 0, True, -1
+    serv._external_route_connected = lambda: True
+    serv.atcType, serv.xTurnInfo, serv.xDistToTurn = atc_type, turn, dist
+    now = 100.0
+    for _ in range(110):
+      now += 0.05
+      serv.debugText = ""
+      serv.update_auto_overtake(sm, cs, now, True, False, False)
+    return serv
+
+  for kind, turn in (("fork right prepare", 4), ("fork left prepare", 3), ("turn right prepare", 2)):
+    assert run_at(kind, turn, 40000).carrotArg == "LEFT"
+    assert run_at(kind, turn, 2100).carrotArg == "LEFT"
+    near = run_at(kind, turn, 1400)
+    assert near.carrotCmd == "" and near.debugText == " 추월대기:분기1.4km앞"
+  assert run_at("fork right", 4, 300).carrotCmd == ""
+  assert run_at("atc right", 2, 0).debugText == " 추월대기:분기2km이내"
