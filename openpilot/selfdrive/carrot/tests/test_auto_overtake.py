@@ -17,7 +17,7 @@ def eligible(now=0.0, **kw):
   values = {
     "now": now, "active": True, "v_ego": 90 * KPH, "v_cruise_kph": 100.0, "highway": True, "lane": 2, "lane_count": 3,
     "left_line_raw": 10, "right_line_raw": 10, "left_lane_prob": 0.9, "left_bsd": False, "right_bsd": False,
-    "lead_status": True, "lead_d": 35.0, "lead_v": 88 * KPH, "radar_ok": True,
+    "lead_status": True, "lead_d": 35.0, "lead_v": 88 * KPH, "radar_ok": True, "side_radar": True,
   }
   values.update(kw)
   return OvertakeInput(**values)
@@ -119,7 +119,10 @@ def test_requires_motorway_speed_and_slow_lead():
     {"highway": False}, {"v_ego": 55 * KPH, "lead_v": 50 * KPH}, {"lead_status": False},
     {"v_ego": 97 * KPH}, {"lead_d": 150.0}, {"exit_near": True}, {"left_bsd": True},
     {"blinker_on": True}, {"active": False}, {"radar_ok": False}, {"left_lane_prob": 0.2},
-    {"left_leads": ((25.0, -2.0),)},  # left lane equally slow ahead
+    {"left_leads": ((60.0, -2.0),)},  # left lane equally slow ahead
+    {"left_leads": ((80.0, 1.0),)},   # faster than the lead, but still well below the set speed
+    {"left_leads": ((28.0, 1.5),)},   # about one second ahead
+    {"side_radar": False},            # nothing could show a car in the left lane
     {"left_leads": ((10.0, 5.0),)},   # too close in the left lane
   )
   for kw in cases:
@@ -435,6 +438,7 @@ def test_returns_when_the_slower_car_left_during_our_lane_change():
 
 def test_empty_right_lane_means_nothing_without_side_radar_or_with_a_car_ahead():
   ao, inp = in_left_lane()
+  ao.side_radar_seen, inp = False, replace(inp, side_radar=False)
   out, _, _ = run(ao, inp, 30.0)
   assert ao.state == PASSING and out.lane == "NONE"
   ao, inp = in_left_lane()
@@ -518,7 +522,7 @@ def test_car_behind_on_the_left_cancels_the_indicator_before_moving():
   assert out.lane == "NONE" and ao.state == IDLE
   out, _, inp = run(ao, replace(inp, lc_state=LC_OFF, lc_dir="none", signalling=False), 10.0)
   assert out.lane == "NONE" and ao.block_reason == "왼쪽뒤차"
-  out, _, _ = run(ao, replace(inp, left_rear_d=0.0), 0.5)
+  out, _, _ = run(ao, replace(inp, left_rear_d=0.0), 2.0)
   assert out.lane == "LEFT"
 
 
@@ -526,3 +530,32 @@ def test_rear_distance_that_never_showed_a_clear_lane_is_ignored():
   ao = make()
   out, _, _ = run(ao, eligible(left_rear_d=3.2), 5.2)
   assert out.lane == "LEFT"
+
+
+def test_slow_car_appearing_in_the_left_lane_stops_the_signalling_pass():
+  ao = make()
+  inp = replace(start_overtake(ao), lc_state=LC_PRE, lc_dir="left", signalling=True)
+  out, _, _ = run(ao, replace(inp, left_leads=((70.0, -1.0),)), 0.1)
+  assert out.lane == "NONE" and ao.state == IDLE
+
+
+def test_left_radar_dropout_does_not_open_the_lane():
+  ao = make()
+  inp = eligible()
+  for _ in range(20):  # the slow car on the left is lost for a second again and again
+    out, _, inp = run(ao, replace(inp, left_leads=((50.0, -1.0),)), 0.5)
+    assert out.lane == "NONE"
+    out, _, inp = run(ao, replace(inp, left_leads=()), 1.0)
+    assert out.lane == "NONE"
+
+
+def test_car_close_ahead_or_braking_aborts_a_moving_change():
+  for change in ({"left_leads": ((22.0, -5.0),)}, {"brake_pressed": True, "active": False}):
+    ao = make()
+    inp = replace(start_overtake(ao), lc_state=LC_STARTING, lc_dir="left")
+    out, _, inp = run(ao, inp, 0.5)
+    assert out.lane == "LEFT"
+    out, _, inp = run(ao, replace(inp, **change), 0.1)
+    assert out.lane == "ABORT"
+    out, _, _ = run(ao, replace(inp, lc_state=LC_OFF, lc_dir="none"), 0.1)
+    assert out.lane == "NONE" and ao.state == IDLE and ao.ended_reason

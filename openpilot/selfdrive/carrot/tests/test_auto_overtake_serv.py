@@ -47,11 +47,13 @@ def make_inputs():
   left[0].status = True
   left[0].dRel = 70
   left[0].vRel = 3
+  left[0].radarTrackId = 40
   mv = event('modelV2')
   mv.laneLineProbs = [0.9, 0.95, 0.95, 0.8]
   mv.meta.laneChangeState = 'off'
   mv.meta.laneChangeDirection = 'none'
-  return cs, SM({'carState': cs, 'carControl': cc, 'radarState': rs, 'modelV2': mv}), rs, mv
+  mv.position.x, mv.position.y = [0.0, 60.0, 120.0], [0.0, 0.0, 0.0]
+  return cs, SM({'carState': cs, 'carControl': cc, 'radarState': rs, 'modelV2': mv, 'liveTracks': event('liveTracks')}), rs, mv
 
 
 def run(serv, sm, cs, now, frames):
@@ -230,6 +232,7 @@ def test_return_status_is_shown_while_passing():
 def test_exit_ramp_and_guardrail_are_not_in_the_next_lane():
   cs, sm, rs, _ = make_inputs()
   right = rs.init('leadsRight', 3)
+  right[2].radarTrackId = 41
   for lead, (d, vr, offset) in zip(right, ((40, -6, -8.5), (30, -25, -7.0), (60, -1, -3.6)), strict=True):
     lead.status, lead.dRel, lead.vRel, lead.dPath = True, d, vr, offset
   serv = Serv()
@@ -290,3 +293,60 @@ def test_switch_param_is_read_with_the_settings():
   serv._get_bool_param = lambda name, default: name == "AutoOvertakeActive"
   serv.read_auto_overtake_params()
   assert serv.overtake_switched_on
+
+
+def test_left_car_near_the_line_counts_but_the_lead_itself_does_not():
+  cs, sm, rs, _ = make_inputs()
+  center = rs.init('leadsCenter', 3)
+  for lead, (d, v, offset) in zip(center, ((36, 88, 1.3), (45, 80, 1.4), (50, 80, -1.4)), strict=True):
+    lead.status, lead.dRel, lead.vLead, lead.vRel, lead.dPath = True, d, v / 3.6, (v - 90) / 3.6, offset
+  serv = Serv()
+  serv._init_auto_overtake()
+  inp = serv._overtake_input(sm, cs, 100.0, True, False, False)
+  assert [d for d, _ in inp.left_leads] == [70.0, 45.0]
+
+
+def test_stock_scc_or_vision_is_not_side_radar():
+  cs, sm, rs, _ = make_inputs()
+  serv = Serv()
+  serv._init_auto_overtake()
+  for track, expected in ((40, True), (0, False), (-1, False)):
+    rs.leadsLeft[0].radarTrackId = track
+    add_tracks(sm, [(35, 2.5, 88, 'scc')])
+    assert serv._overtake_input(sm, cs, 100.0, True, False, False).side_radar is expected
+
+
+def add_tracks(sm, tracks):
+  points = sm['liveTracks'].init('points', len(tracks))
+  for i, (point, (d, y, v_kph, source)) in enumerate(zip(points, tracks, strict=True)):
+    point.trackId, point.dRel, point.yRel, point.vRel = 40 + i, d, y, (v_kph - 90) / 3.6
+    point.measured, point.radarSource = True, source
+
+
+def test_front_radar_track_of_a_much_slower_left_car_stops_the_pass():
+  """radarState drops front-radar cars over 18 km/h slower than us when the corner radar is on."""
+  cs, sm, _, _ = make_inputs()
+  add_tracks(sm, [(70, 3.4, 60, 'frontRadar')])
+  serv = Serv()
+  run(serv, sm, cs, 100.0, 200)
+  assert serv.carrotCmd == "" and serv.auto_overtake.block_reason == "왼쪽차로느림"
+
+
+def test_raw_tracks_follow_the_curve_and_skip_scc_clutter_and_the_lead():
+  cs, sm, _, mv = make_inputs()
+  mv.position.y = [0.0, -4.0, -16.0]  # left curve
+  add_tracks(sm, [
+    (60, 7.5, 70, 'frontRadar'),       # left lane on the curve
+    (60, 0.5, 70, 'corner235'),        # right lane on the curve
+    (35, 3.6, 88, 'frontRadar'),       # the lead, 1.3 m off the path
+    (60, 7.5, 70, 'scc'),
+    (90, 13.0, 0, 'frontRadar'),       # sign or bridge far ahead
+    (50, 6.5, 0, 'frontRadar'),        # stopped inside the left lane
+    (100, 15.0, -100, 'frontRadar'),   # opposite carriageway, position uncertain
+  ])
+  serv = Serv()
+  serv._init_auto_overtake()
+  inp = serv._overtake_input(sm, cs, 100.0, True, False, False)
+  assert [d for d, _ in inp.left_leads] == [70.0, 60.0, 50.0] and [d for d, _ in inp.right_leads] == [60.0]
+  sm.valid['liveTracks'] = False
+  assert not serv._overtake_input(sm, cs, 100.0, True, False, False).radar_ok

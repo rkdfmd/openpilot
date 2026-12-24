@@ -969,7 +969,7 @@ class DesireHelper(AutoOvertakeDesireMixin):
           if lane_change_prob < 0.02 and self.lane_change_ll_prob < 0.01:
             self.lane_change_state = LaneChangeState.laneChangeFinishing
             self.finishing_timer = 0.0
-          self._overtake_bsd_cancel(carstate, since_crossing)  # lfa2 AutoOvertake
+          self._overtake_cancel(carstate, carrotMan, since_crossing)  # lfa2 AutoOvertake
 
         elif self.lane_change_state == LaneChangeState.laneChangeFinishing:
           self.finishing_timer += DT_MDL

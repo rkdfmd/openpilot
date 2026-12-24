@@ -90,8 +90,9 @@ class AutoOvertakeDesireMixin:
   def _overtake_start(self, driver_enabled, carrotMan):
     self.overtake_lane_change = not driver_enabled and self._overtake_requested(carrotMan)
 
-  def _overtake_bsd_cancel(self, carstate, since_crossing):
-    """Cancel an AutoOvertake change when the target blind spot lights before the car crosses the line.
+  def _overtake_cancel(self, carstate, carrotMan, since_crossing):
+    """Cancel an AutoOvertake change before the car crosses the line: the target blind spot lights, or carrot_serv
+    sends ABORT (a car close ahead in the target lane, or the driver brakes).
 
     Only while the model lane lines can show the crossing; without them the position is unknown and the change
     continues like any other (driver countersteer still cancels). AutoOvertake sees the cancelled change and ends
@@ -101,10 +102,12 @@ class AutoOvertakeDesireMixin:
         since_crossing >= 0.0 or self.crossing.y_min is None):
       return False
     left = self.lane_change_direction == LaneChangeDirection.left
-    if not getattr(carstate, "leftBlindspot" if left else "rightBlindspot", False):
+    abort = (self.carrot_fresh and getattr(carrotMan, "carrotCmd", "") == "OVERTAKE" and
+             getattr(carrotMan, "carrotArg", "") == "ABORT")
+    if not abort and not getattr(carstate, "leftBlindspot" if left else "rightBlindspot", False):
       return False
     self.lane_change_state = LaneChangeState.off
     self.lane_change_direction = LaneChangeDirection.none
     self.overtake_lane_change = False
-    self.desireLog = "OVERTAKE:BSD_CANCEL"
+    self.desireLog = "OVERTAKE:ABORT" if abort else "OVERTAKE:BSD_CANCEL"
     return True

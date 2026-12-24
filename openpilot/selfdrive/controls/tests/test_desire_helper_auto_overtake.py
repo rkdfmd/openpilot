@@ -84,6 +84,18 @@ class TestDesireHelperAutoOvertake:
     self._step(1.1, bsd=True)  # still held for a frame: no restart without a new request edge
     assert self.helper.lane_change_state == log.LaneChangeState.off
 
+  def test_abort_cancels_only_before_the_line_is_crossed(self):
+    for crossed in (False, True):
+      self.setup_method()
+      self._step(1.6)
+      self._step(1.6)
+      self._step(0.8)
+      if crossed:
+        self._step(2.6)
+      self.carrot_man.carrotArg = "ABORT"
+      self._step(2.4 if crossed else 0.8)
+      assert self.helper.lane_change_state == (log.LaneChangeState.laneChangeStarting if crossed else log.LaneChangeState.off)
+
   def test_blind_spot_after_crossing_does_not_cancel(self):
     self._step(1.6)
     self._step(1.6)

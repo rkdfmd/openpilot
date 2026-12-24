@@ -8,12 +8,14 @@ AutoOvertake shares carrotMan's single command slot (carrotCmdIndex/carrotCmd/ca
 """
 from openpilot.selfdrive.carrot.auto_overtake import REASON_EXIT_NEAR, REASON_NO_SLOW_LEAD, AutoOvertake, OvertakeInput
 from openpilot.selfdrive.carrot.auto_overtake_button import OVERTAKE_ACTIVE_PARAM
+from openpilot.selfdrive.carrot.auto_overtake_tracks import side_cars
 from openpilot.selfdrive.carrot.signal_road_policy import navi_motorway
 
 OVERTAKE_EXIT_GUARD_M = 2000.0
 # radarState side leads are everything beyond 1.8 m from our path: an exit ramp, two lanes over, even a guardrail.
 # Only the next lane decides the return. DesireHelper still checks every side track before the car moves.
 NEXT_LANE_MAX_M = 5.5
+LEFT_CENTER_OFFSET_M = 1.0
 SWITCH_SHOW_S = 4.0
 OVERTAKE_DISABLED = (False, 5, 5, 10, 3, 0)
 
@@ -139,14 +141,25 @@ class AutoOvertakeServMixin:
     radar = sm['radarState']
     model = sm['modelV2']
     fresh = all(sm.alive[k] and sm.valid[k] for k in ('carState', 'carControl', 'radarState', 'modelV2'))
+    tracks_ok = sm.alive['liveTracks'] and sm.valid['liveTracks']
     errors = radar.radarErrors
-    radar_ok = fresh and not (errors.canError or errors.radarFault or errors.wrongConfig or errors.radarUnavailableTemporary)
+    radar_ok = fresh and tracks_ok and not (errors.canError or errors.radarFault or errors.wrongConfig or errors.radarUnavailableTemporary)
     probs = list(model.laneLineProbs)
     lead = radar.leadOne
 
     def side_leads(leads, single, max_offset=float("inf")):
       return tuple((float(l.dRel), float(l.vRel)) for l in (*leads, single)
                    if l.status and not abs(float(l.dPath)) > max_offset)
+
+    left_leads = side_leads(radar.leadsLeft, radar.leadLeft)
+    # A car hugging the line, or a slightly wrong path, leaves a left-lane car just inside the 1.8 m "centre" list.
+    left_leads += tuple((float(l.dRel), float(l.vRel)) for l in radar.leadsCenter
+                        if l.status and float(l.dPath) > LEFT_CENTER_OFFSET_M and
+                        not (lead.status and abs(float(l.dRel) - float(lead.dRel)) < 6.0 and
+                             abs(float(l.vLead) - float(lead.vLead)) < 3.0))
+
+    raw_left, raw_right, raw_seen = side_cars(sm['liveTracks'].points, list(model.position.x), list(model.position.y),
+                                              float(CS.vEgo), float(lead.dRel) if lead.status else None, float(lead.vLead))
 
     return OvertakeInput(
       now=now,
@@ -170,9 +183,10 @@ class AutoOvertakeServMixin:
       lead_status=bool(lead.status),
       lead_d=float(lead.dRel),
       lead_v=float(lead.vLead),
-      left_leads=side_leads(radar.leadsLeft, radar.leadLeft),
-      right_leads=side_leads(radar.leadsRight, radar.leadRight, NEXT_LANE_MAX_M),
-      side_radar=any(l.status for l in (*radar.leadsLeft, *radar.leadsRight)),
+      left_leads=left_leads + raw_left,
+      right_leads=side_leads(radar.leadsRight, radar.leadRight, NEXT_LANE_MAX_M) + raw_right,
+      # Stock SCC (track 0) and vision see only the car ahead; a side list built from them proves nothing.
+      side_radar=raw_seen or any(l.status and l.radarTrackId > 0 for l in (*radar.leadsLeft, *radar.leadsRight)),
       radar_ok=bool(radar_ok),
       enforcement=bool(enforcement),
       exit_near=bool(exit_near),
