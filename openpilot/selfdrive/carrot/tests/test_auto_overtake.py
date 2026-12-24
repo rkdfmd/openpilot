@@ -507,3 +507,22 @@ def test_driver_lane_change_ends_the_pass_and_is_named():
   ao, inp = in_left_lane()
   _, _, inp = run(ao, replace(inp, lc_state=LC_STARTING, lc_dir="right"), 0.1)
   assert ao.state == IDLE and ao.ended_reason == "운전자차로변경" and inp.now < ao.ended_until
+
+
+def test_car_behind_on_the_left_cancels_the_indicator_before_moving():
+  ao = make()
+  inp = replace(start_overtake(ao), left_rear_d=24.9, lc_state=LC_PRE, lc_dir="left", signalling=True)
+  out, _, inp = run(ao, inp, 1.0)
+  assert out.lane == "LEFT"
+  out, _, inp = run(ao, replace(inp, left_rear_d=12.0), 0.1)
+  assert out.lane == "NONE" and ao.state == IDLE
+  out, _, inp = run(ao, replace(inp, lc_state=LC_OFF, lc_dir="none", signalling=False), 10.0)
+  assert out.lane == "NONE" and ao.block_reason == "왼쪽뒤차"
+  out, _, _ = run(ao, replace(inp, left_rear_d=0.0), 0.5)
+  assert out.lane == "LEFT"
+
+
+def test_rear_distance_that_never_showed_a_clear_lane_is_ignored():
+  ao = make()
+  out, _, _ = run(ao, eligible(left_rear_d=3.2), 5.2)
+  assert out.lane == "LEFT"

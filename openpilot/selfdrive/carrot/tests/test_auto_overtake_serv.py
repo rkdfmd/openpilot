@@ -10,6 +10,7 @@ class Serv(AutoOvertakeServMixin):
     self.vehicle_navi_tbt_active = False
     self.vehicleNaviAtcSeparateSettings = True
     self.auto_overtake_settings = settings
+    self.overtake_switched_on = True
     self.auto_overtake_settings_vnavi = (False, 5, 5, 10, 3, 0)
 
 
@@ -265,3 +266,27 @@ def test_ended_pass_is_explained_on_screen():
   serv.debugText = ""
   serv._update_auto_overtake(sm, cs, 100.05, True, False, False)
   assert serv.debugText.endswith(" 추월종료:운전자차로변경")
+
+
+def test_starts_switched_off_and_the_lfa_button_state_is_shown():
+  cs, sm, _, _ = make_inputs()
+  serv = Serv()
+  serv.overtake_switched_on = False
+  now = run(serv, sm, cs, 100.0, 200)
+  assert serv.carrotCmd == "" and serv.debugText.endswith(" 추월대기:LFA길게눌러켜기")
+  serv.overtake_switched_on, serv.debugText = True, ""
+  now = run(serv, sm, cs, now, 1)
+  assert serv.debugText == " 자동추월:켜짐"
+  now = run(serv, sm, cs, now, 60)
+  assert serv.carrotArg == "LEFT"
+  serv.overtake_switched_on, serv.debugText = False, ""
+  run(serv, sm, cs, now, 1)
+  assert serv.carrotArg == "NONE" and serv.debugText == " 자동추월:꺼짐"
+
+
+def test_switch_param_is_read_with_the_settings():
+  serv = Serv()
+  serv._get_int_param = lambda name, default: default
+  serv._get_bool_param = lambda name, default: name == "AutoOvertakeActive"
+  serv.read_auto_overtake_params()
+  assert serv.overtake_switched_on

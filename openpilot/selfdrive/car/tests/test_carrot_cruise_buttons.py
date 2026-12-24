@@ -205,6 +205,7 @@ def make_remote_helper(action, enabled=False):
   helper._lfa_button_mode = 0
   helper.useLaneLineSpeed = 50
   helper.useLaneLineSpeedApply = 0
+  helper.params = SimpleNamespace(get_bool=lambda name: False)
   helper.bluetooth_commands = SimpleNamespace(read=lambda allowed: action if allowed else None)
   CS.canValid = CS.cruiseState.available = True
   CS.gearShifter = 'drive'
@@ -434,6 +435,20 @@ def test_parallax_lfa_toggle_around_speed_adjustments(mode):
       speed = helper._update_cruise_buttons(CS, CC, speed)
     assert (speed, helper.carrot_cruise_active) == (target, active)
     assert helper._activate_cruise == 0
+
+
+@pytest.mark.parametrize('setting', ['AutoOvertake', 'VehicleNaviAtcOvertake'])
+def test_lfa_long_press_switches_auto_overtake_once_and_nothing_else(setting):
+  helper, CS, CC = make_remote_helper(None, enabled=True)
+  values = {setting: True}
+  helper.params = SimpleNamespace(get_bool=lambda name: values.get(name, False),
+                                  put_bool_nonblocking=lambda name, value: values.__setitem__(name, value))
+  for expected in (True, False):
+    for pressed in [True] + [None] * 200 + [False]:
+      CS.buttonEvents = [] if pressed is None else [{'type': 'lfaButton', 'pressed': pressed}]
+      assert helper._update_cruise_buttons(CS, CC, 80) == 80
+    assert values['AutoOvertakeActive'] is expected
+    assert helper.useLaneLineSpeedApply == 0 and not helper._lat_enabled and not helper.carrot_cruise_active
 
 
 @pytest.mark.parametrize('mode', [1, 2])

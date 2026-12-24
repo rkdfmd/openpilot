@@ -53,6 +53,7 @@ LEFT_LANE_PROB_MIN = 0.5
 # Known white dashed / inner-dashed only. Yellow (centre line), blue (bus-only lane), solid and unknown never.
 DASHED_LINES = (10, 15)
 LEFT_GAP_MIN_M = 20.0
+LEFT_REAR_GAP_MIN_M = 20.0      # rear-left corner radar; the blind spot itself only reaches a few metres back
 RIGHT_TRACK_RANGE_M = 60.0
 RIGHT_TRACK_PASSED_M = 12.0
 RIGHT_TRACK_JUMP_M = 15.0
@@ -61,6 +62,7 @@ REASON_NO_SLOW_LEAD = "느린앞차없음"
 REASON_EXIT_NEAR = "분기2km이내"
 ENDED_LABELS = {
   "disabled": "설정꺼짐",
+  "switched off": "LFA버튼꺼짐",
   "driver": "브레이크·제어해제",
   "driver lane change": "운전자차로변경",
   "command slot taken": "다른명령",
@@ -99,6 +101,7 @@ class OvertakeInput:
   right_line_raw: int = -1        # carState.rightLaneLine raw code
   left_lane_prob: float = 0.0     # model left outer line probability
   left_bsd: bool = True
+  left_rear_d: float = 0.0        # rear-left corner radar distance, 0 = nothing or not reported
   right_bsd: bool = True
   lead_status: bool = False
   lead_d: float = 0.0
@@ -126,6 +129,8 @@ class OvertakeOutput:
 class AutoOvertake:
   def __init__(self):
     self.enabled = False
+    self.switched_on = True       # the long LFA press; carrot_serv starts every drive with False
+    self.left_rear_works = False  # the rear distance has shown a clear lane, so a short one is a real car
     self.speed_diff_kph = 5.0
     self.sustain_s = 5.0
     self.boost_kph = 10.0
@@ -249,6 +254,10 @@ class AutoOvertake:
         return False
     return True
 
+  def _left_rear_car(self, inp):
+    """A car close behind in the left lane. A value that never showed a clear lane is not trusted."""
+    return self.left_rear_works and _finite(inp.left_rear_d) and 0.0 < inp.left_rear_d < LEFT_REAR_GAP_MIN_M
+
   def _right_front_clear(self, inp):
     """Do not return right next to or just behind another slower car.
 
@@ -324,6 +333,7 @@ class AutoOvertake:
     now = inp.now
     speed_cmd = None
     self.side_radar_seen |= bool(inp.side_radar or inp.left_leads or inp.right_leads)
+    self.left_rear_works |= _finite(inp.left_rear_d) and inp.left_rear_d >= LEFT_REAR_GAP_MIN_M
     if self._oncoming(inp):
       if now >= self.oncoming_until:
         print("AutoOvertake: oncoming traffic on the left, lockout")
@@ -332,6 +342,8 @@ class AutoOvertake:
     driver_override = (not inp.active) or inp.brake_pressed
     if self.state != IDLE and not self.enabled:
       self._finish(inp, False, "disabled")
+    elif self.state != IDLE and not self.switched_on:
+      self._finish(inp, False, "switched off")
     elif self.state == IDLE:
       self._update_idle(inp)
     elif self.state == CHANGE_LEFT:
@@ -353,6 +365,7 @@ class AutoOvertake:
     checks = (
       (self.enabled, "꺼짐"),
       (_finite(inp.v_ego, inp.v_cruise_kph) and self._slow_lead(inp), REASON_NO_SLOW_LEAD),
+      (self.switched_on, "LFA길게눌러켜기"),
       (inp.active, "제어꺼짐"),
       (_finite(inp.v_ego, inp.v_cruise_kph) and inp.v_ego * 3.6 >= MIN_SPEED_KPH and
        inp.v_cruise_kph >= MIN_SPEED_KPH, "60km/h미만"),
@@ -364,6 +377,7 @@ class AutoOvertake:
       (_finite(inp.left_lane_prob) and inp.left_lane_prob >= LEFT_LANE_PROB_MIN, "왼쪽차로인식"),
       (inp.radar_ok, "레이더"),
       (not inp.left_bsd, "왼쪽BSD"),
+      (not self._left_rear_car(inp), "왼쪽뒤차"),
       (self._left_front_ok(inp), "왼쪽차량"),
       (self.enforcement_mode != 0 or not inp.enforcement, "단속구간"),
       (now >= self.oncoming_until, "마주오는차"),
@@ -456,7 +470,7 @@ class AutoOvertake:
     if returning and (inp.right_bsd or inp.right_line_raw not in DASHED_LINES or not self._right_front_clear(inp)):
       self._hold_return(now)
       return
-    if not returning and (inp.left_bsd or not self._left_front_ok(inp)):
+    if not returning and (inp.left_bsd or self._left_rear_car(inp) or not self._left_front_ok(inp)):
       self._reset_maneuver(now)
       self.last_cmd_time = now
       return

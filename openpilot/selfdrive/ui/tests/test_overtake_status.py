@@ -12,6 +12,7 @@ def test_status_is_read_from_the_road_name():
   assert mod.overtake_status("추월준비") == "추월 준비"
   assert mod.overtake_status("경부고속도로 복귀대기:오른쪽차선11") == "복귀 대기: 오른쪽차선11"
   assert mod.overtake_status("경부고속도로 복귀준비") == "복귀 준비"
+  assert mod.overtake_status("경부고속도로 자동추월:켜짐") == "자동추월 켜짐"
   assert mod.overtake_status("경부고속도로 추월종료:120초초과") == "추월 종료: 120초초과"
   assert mod.overtake_status("경부고속도로 OT:left") == "추월: 왼쪽 이동"
   assert mod.overtake_status("경부고속도로 OT:pass") == "추월 중"

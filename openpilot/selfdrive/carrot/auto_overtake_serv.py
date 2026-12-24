@@ -7,12 +7,14 @@ AutoOvertake shares carrotMan's single command slot (carrotCmdIndex/carrotCmd/ca
 "OVERTAKE LEFT/RIGHT/NONE" level-triggered for DesireHelper and writes one-shot "SPEED <kph>" for cruise.
 """
 from openpilot.selfdrive.carrot.auto_overtake import REASON_EXIT_NEAR, REASON_NO_SLOW_LEAD, AutoOvertake, OvertakeInput
+from openpilot.selfdrive.carrot.auto_overtake_button import OVERTAKE_ACTIVE_PARAM
 from openpilot.selfdrive.carrot.signal_road_policy import navi_motorway
 
 OVERTAKE_EXIT_GUARD_M = 2000.0
 # radarState side leads are everything beyond 1.8 m from our path: an exit ramp, two lanes over, even a guardrail.
 # Only the next lane decides the return. DesireHelper still checks every side track before the car moves.
 NEXT_LANE_MAX_M = 5.5
+SWITCH_SHOW_S = 4.0
 OVERTAKE_DISABLED = (False, 5, 5, 10, 3, 0)
 
 
@@ -21,6 +23,7 @@ class AutoOvertakeServMixin:
     # Stock-navi guidance uses its own AutoOvertake values when ATC Settings Source is on.
     self.auto_overtake_settings = self._read_overtake_settings("AutoOvertake")
     self.auto_overtake_settings_vnavi = self._read_overtake_settings("VehicleNaviAtcOvertake")
+    self.overtake_switched_on = self._get_bool_param(OVERTAKE_ACTIVE_PARAM, False)  # long LFA press, off at every start
 
   def _read_overtake_settings(self, prefix):
     return (
@@ -40,6 +43,9 @@ class AutoOvertakeServMixin:
     self.overtake_foreign_time = -1e9
     self.overtake_status = "idle"
     self.overtake_vnavi = False
+    self.overtake_switched_on = getattr(self, "overtake_switched_on", False)
+    self.auto_overtake.switched_on = self.overtake_switched_on
+    self.overtake_switch_time = -1e9
     self.auto_overtake_settings = getattr(self, "auto_overtake_settings", OVERTAKE_DISABLED)
     self.auto_overtake_settings_vnavi = getattr(self, "auto_overtake_settings_vnavi", OVERTAKE_DISABLED)
 
@@ -87,6 +93,9 @@ class AutoOvertakeServMixin:
     if ao.state == "idle":
       self.overtake_vnavi = vnavi  # guidance switching between TMAP and stock navi must not end a running pass
     ao.set_params(*(self.auto_overtake_settings_vnavi if self.overtake_vnavi else self.auto_overtake_settings))
+    if ao.switched_on != self.overtake_switched_on:
+      ao.switched_on = self.overtake_switched_on
+      self.overtake_switch_time = now
     if self.carrotCmdIndex != self.overtake_seen_index:
       # App, ATC display or another writer used the shared command slot.
       self.overtake_seen_index = self.carrotCmdIndex
@@ -108,7 +117,9 @@ class AutoOvertakeServMixin:
     elif out.speed_kph is not None:
       self._overtake_write("SPEED", str(int(out.speed_kph)))
     self.overtake_status = out.status
-    if out.status == "pass" and ao.return_reason is not None:
+    if now - self.overtake_switch_time < SWITCH_SHOW_S:
+      self.debugText += f" 자동추월:{'켜짐' if ao.switched_on else '꺼짐'}"
+    elif out.status == "pass" and ao.return_reason is not None:
       self.debugText += f" 복귀대기:{ao.return_reason}" if ao.return_reason else " 복귀준비"
     elif out.status != "idle":
       self.debugText += f" OT:{out.status}"
@@ -154,6 +165,7 @@ class AutoOvertakeServMixin:
       right_line_raw=int(getattr(CS, "rightLaneLine", -1)),
       left_lane_prob=float(probs[0]) if probs else 0.0,
       left_bsd=bool(CS.leftBlindspot),
+      left_rear_d=float(getattr(CS, "leftRearLongDist", 0.0)),
       right_bsd=bool(CS.rightBlindspot),
       lead_status=bool(lead.status),
       lead_d=float(lead.dRel),

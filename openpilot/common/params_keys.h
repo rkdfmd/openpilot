@@ -8,6 +8,7 @@
 inline static std::unordered_map<std::string, ParamKeyAttributes> keys = {
     // lfa2 fork: AutoOvertake (kept together so upstream merges do not touch it)
     {"AutoOvertake", {PERSISTENT, BOOL, "0"}},
+    {"AutoOvertakeActive", {CLEAR_ON_MANAGER_START | CLEAR_ON_IGNITION_ON, BOOL}},  // long LFA press, off at every start
     {"AutoOvertakeSpeedDiff", {PERSISTENT, INT, "5"}},
     {"AutoOvertakeTime", {PERSISTENT, INT, "5"}},
     {"AutoOvertakeBoost", {PERSISTENT, INT, "10"}},
