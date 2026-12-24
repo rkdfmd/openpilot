@@ -153,6 +153,7 @@ class AutoOvertakeServMixin:
       exit_near=bool(exit_near),
       lc_state=str(model.meta.laneChangeState),
       lc_dir=str(model.meta.laneChangeDirection),
+      signalling=bool(model.meta.autoTurnSignalLaneChange and str(model.meta.autoTurnSignal) != 'none'),
       slot_owned=self.carrotCmdIndex == self.overtake_cmd_index,
       slot_quiet=now - self.overtake_foreign_time >= 0.5,
     )

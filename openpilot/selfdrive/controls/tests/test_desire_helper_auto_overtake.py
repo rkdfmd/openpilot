@@ -110,26 +110,42 @@ class TestDesireHelperAutoOvertake:
   def _signal(self):
     return self.helper.auto_turn_signal if self.helper.auto_turn_signal_lane_change else log.LaneChangeDirection.none
 
-  def test_indicator_leads_the_change_and_stays_on_until_it_ends(self):
-    for arg, direction in (("LEFT", log.LaneChangeDirection.left), ("RIGHT", log.LaneChangeDirection.right)):
+  def _flash(self, frames, side, lane_change_prob=0.1):
+    """Run with a real lamp phase: 0.35 s lit, 0.35 s dark."""
+    for _ in range(frames):
+      car = make_car_state()
+      self.lamp_frame = getattr(self, "lamp_frame", -1) + 1
+      car.blinkerLamp = side if self.lamp_frame % 14 < 7 else 0
+      self.helper.update(car, SimpleNamespace(), True, lane_change_prob, self.carrot_man, SimpleNamespace(), atc_valid=True)
+
+  def test_moves_after_three_flashes_and_keeps_the_indicator_until_the_end(self):
+    for arg, side, direction in (("LEFT", 1, log.LaneChangeDirection.left), ("RIGHT", 2, log.LaneChangeDirection.right)):
       self.setup_method()
+      self.lamp_frame = -1
       self.helper.right.__dict__.update({k: v for k, v in self.helper.left.__dict__.items() if k != "name"})
       self.helper._overtake_lamp_output = lambda: True
       self.carrot_man.carrotArg = arg
-      self._run(2, 0.1)
+      self._run(12, 0.1)  # the output needs about 0.6 s before the first flash
       frames = 0
       while self.helper.lane_change_state == log.LaneChangeState.preLaneChange:
         assert self._signal() == direction
+        self._flash(1, side)
         frames += 1
-        self._run(1, 0.1)
-      assert 58 <= frames <= 62  # about 3 s at 20 Hz
+      assert 14 * 2 + 7 < frames <= 14 * 2 + 10  # right after the third flash went dark
       assert self.helper.lane_change_state == log.LaneChangeState.laneChangeStarting
       while self.helper.lane_change_state != log.LaneChangeState.off:
         assert self._signal() == direction
         if self.helper.lane_change_state == log.LaneChangeState.laneChangeFinishing:
           self.carrot_man.carrotArg = "NONE"
-        self._run(1, 0.0)
+        self._flash(1, side, 0.0)
       assert self._signal() == log.LaneChangeDirection.none
+
+  def test_no_lamp_or_the_wrong_lamp_never_moves(self):
+    for side in (0, 2):
+      self.setup_method()
+      self.helper._overtake_lamp_output = lambda: True
+      self._flash(200, side)
+      assert self.helper.lane_change_state == log.LaneChangeState.preLaneChange
 
   def test_withdrawn_request_turns_the_indicator_off_without_moving(self):
     self.helper._overtake_lamp_output = lambda: True
@@ -145,7 +161,7 @@ class TestDesireHelperAutoOvertake:
     self.helper._overtake_lamp_output = lambda: True
     self._run(30, 0.1)
     self.helper.left.lane_change_available = self.helper.left.lane_change_available_geom = False
-    self._run(60, 0.1)
+    self._flash(60, 1)
     assert self.helper.lane_change_state == log.LaneChangeState.preLaneChange
 
   def test_oncoming_return_does_not_wait_for_the_indicator(self):
@@ -163,11 +179,12 @@ class TestDesireHelperAutoOvertake:
     started = None
     for frame in range(75):
       car = make_car_state(left_blinker=frame > 10 and frame % 14 < 7)  # flashing lamp
+      car.blinkerLamp = int(car.leftBlinker)
       car.turnSignalDriverValid, car.turnSignalDriverDirection = True, 0
       if frame > 5:
         self.helper.boundary_indicator.own(time.monotonic(), 1)
       self.helper.update(car, SimpleNamespace(), True, 0.1, self.carrot_man, SimpleNamespace(), atc_valid=True)
       if started is None and self.helper.lane_change_state == log.LaneChangeState.laneChangeStarting:
         started = frame
-    assert started is not None and 58 <= started <= 63
+    assert started is not None and 35 <= started <= 60
     assert self.helper.overtake_lane_change

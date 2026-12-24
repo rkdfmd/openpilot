@@ -13,14 +13,17 @@ from openpilot.selfdrive.controls.lib.desire_lib.constants import (
 )
 
 
-OVERTAKE_ARGS = ("LEFT", "RIGHT", "RIGHT_NOW")  # RIGHT_NOW: oncoming traffic, return without the indicator lead time
-SIGNAL_LEAD_S = 3.0  # indicator time before an AutoOvertake change moves (about 80-100 m at motorway speed)
+OVERTAKE_ARGS = ("LEFT", "RIGHT", "RIGHT_NOW")  # RIGHT_NOW: oncoming traffic, return without waiting for the indicator
+SIGNAL_FLASHES = 3      # complete lamp flashes seen on the car before an AutoOvertake change moves
+MIN_LIT_FRAMES = 2      # shorter lamp glitches are not flashes
 
 
 class AutoOvertakeDesireMixin:
   carrot_fresh = False          # carrotMan + radarState fresh this frame (set from atc_valid in update)
   overtake_lane_change = False  # the running change was started by an AutoOvertake request (not the driver)
-  overtake_signal_time = None   # seconds the indicator has been requested before the start, None = not signalling
+  overtake_signalling = False   # the indicator is requested ahead of an admitted change
+  overtake_flashes = 0          # complete flashes on the target side since then
+  overtake_lit_frames = 0
 
   def _overtake_lamp_output(self):
     """AutoBlinkerControl=2 with an indicator output this car may use; read once per lane change."""
@@ -29,26 +32,37 @@ class AutoOvertakeDesireMixin:
     return supported and self.params.get_int("AutoBlinkerControl") == 2
 
   def _overtake_signalled(self, driver_enabled, carrotMan):
-    """An admitted AutoOvertake change first shows the indicator; admission is checked again on the start frame."""
+    """An admitted AutoOvertake change starts after three real flashes; admission is checked again on that frame.
+
+    The lamp comes from the car (carState.blinkerLamp), so a request that never lights it never moves: AutoOvertake
+    times out and shows it. AutoBlinkerControl other than 2 keeps the previous start without the indicator.
+    """
     if driver_enabled or not self._overtake_requested(carrotMan):
       return True
-    if self.overtake_signal_time is None:
+    if not self.overtake_signalling:
       if not self._overtake_lamp_output():
         return True
-      self.overtake_signal_time = 0.0
+      self.overtake_signalling = True
     if carrotMan.carrotArg == "RIGHT_NOW":
       return True
-    return self.overtake_signal_time >= SIGNAL_LEAD_S
+    return self.overtake_flashes >= SIGNAL_FLASHES
 
-  def _overtake_lamp(self, driver_enabled, carrotMan):
+  def _overtake_lamp(self, driver_enabled, carrotMan, lamp):
     """Publish the indicator request (modelV2.meta.autoTurnSignal) before and throughout an AutoOvertake change.
 
     The output side keeps every existing rule: AutoBlinkerControl=2, a verified indicator output, the driver's lever
     first, and our own lamp never read back as a driver request.
     """
-    waiting = (self.lane_change_state == LaneChangeState.preLaneChange and self.overtake_signal_time is not None and
+    waiting = (self.lane_change_state == LaneChangeState.preLaneChange and self.overtake_signalling and
                not driver_enabled and self._overtake_requested(carrotMan))
-    self.overtake_signal_time = self.overtake_signal_time + DT_MDL if waiting else None
+    if not waiting:
+      self.overtake_signalling = False
+      self.overtake_flashes = self.overtake_lit_frames = 0
+    elif lamp == (BLINKER_LEFT if self.lane_change_direction == LaneChangeDirection.left else BLINKER_RIGHT):
+      self.overtake_lit_frames += 1
+    else:
+      self.overtake_flashes += self.overtake_lit_frames >= MIN_LIT_FRAMES
+      self.overtake_lit_frames = 0
     if waiting or self.overtake_lane_change:
       self.auto_turn_signal = self.lane_change_direction
       self.auto_turn_signal_lane_change = True

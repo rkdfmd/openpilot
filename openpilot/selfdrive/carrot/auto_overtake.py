@@ -84,6 +84,7 @@ class OvertakeInput:
   exit_near: bool = False         # turn / fork / exit guidance close ahead
   lc_state: str = LC_OFF          # modelV2.meta.laneChangeState
   lc_dir: str = "none"            # modelV2.meta.laneChangeDirection
+  signalling: bool = False        # modelV2 requests the indicator for a lane change
   slot_owned: bool = True         # nobody else wrote the carrotMan command slot
   slot_quiet: bool = True         # no foreign command in the last CMD_SPACING_S
 
@@ -135,6 +136,8 @@ class AutoOvertake:
     self.cond_since = None
     self.saw_pre = False
     self.saw_starting = False
+    self.signalled = False
+    self.lamp_seen = False
     self.boost_allowed = False
     self.boost_done = False
     self.right_bsd_seen = False
@@ -147,6 +150,8 @@ class AutoOvertake:
     self.state_time = now
     self.saw_pre = False
     self.saw_starting = False
+    self.signalled = False
+    self.lamp_seen = False
 
   def _set_lane(self, lane, now):
     if lane != self.lane:
@@ -290,7 +295,7 @@ class AutoOvertake:
       (self._left_front_ok(inp), "왼쪽차량"),
       (self.enforcement_mode != 0 or not inp.enforcement, "단속구간"),
       (now >= self.oncoming_until, "마주오는차"),
-      (now >= self.cooldown_until, "재시도대기"),
+      (now >= self.cooldown_until, "깜빡이안켜짐" if self.last_event == "indicator not lit" else "재시도대기"),
       (not (inp.brake_pressed or inp.gas_pressed or inp.steering_pressed or inp.blinker_on), "운전자조작"),
       (inp.lc_state == LC_OFF, "차로변경중"),
       (not self.boost_active, "속도복귀중"),
@@ -336,6 +341,8 @@ class AutoOvertake:
 
     if inp.lc_state == LC_PRE:
       self.saw_pre = True
+      self.signalled |= inp.signalling
+      self.lamp_seen |= inp.blinker_on
     if inp.lc_dir == direction and inp.lc_state == LC_STARTING:
       self.saw_starting = True
 
@@ -373,7 +380,7 @@ class AutoOvertake:
     if self.saw_pre and inp.lc_state == LC_OFF:
       self._finish(inp, False, "request cancelled")
     elif elapsed > CHANGE_START_TIMEOUT_S:
-      self._finish(inp, False, "no lane change start")
+      self._finish(inp, False, "indicator not lit" if self.signalled and not self.lamp_seen else "no lane change start")
     elif not returning and inp.left_line_raw not in DASHED_LINES:
       self._finish(inp, False, "left line not white dashed")
     elif not returning and not self._lane_position_ok(inp):

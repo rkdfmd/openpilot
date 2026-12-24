@@ -367,3 +367,13 @@ def test_return_waits_again_when_the_right_lane_closes_while_signalling():
   assert out.lane == "NONE" and ao.state == PASSING
   out, _, inp = run(ao, replace(inp, right_bsd=False, lc_state=LC_OFF, lc_dir="none"), 3.3)
   assert out.lane == "RIGHT"
+
+
+def test_unlit_indicator_ends_the_attempt_and_is_named():
+  for lamp, reason in ((False, "깜빡이안켜짐"), (True, "재시도대기")):
+    ao = make()
+    inp = replace(start_overtake(ao), lc_state=LC_PRE, lc_dir="left", signalling=True, blinker_on=lamp)
+    out, _, inp = run(ao, inp, 8.3)
+    assert out.lane == "NONE" and ao.state == IDLE
+    run(ao, replace(inp, lc_state=LC_OFF, lc_dir="none", signalling=False, blinker_on=False), 0.2)
+    assert ao.block_reason == reason
