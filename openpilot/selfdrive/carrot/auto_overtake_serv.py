@@ -39,6 +39,7 @@ class AutoOvertakeServMixin:
     self.overtake_seen_index = getattr(self, "carrotCmdIndex", 0)
     self.overtake_foreign_time = -1e9
     self.overtake_status = "idle"
+    self.overtake_vnavi = False
     self.auto_overtake_settings = getattr(self, "auto_overtake_settings", OVERTAKE_DISABLED)
     self.auto_overtake_settings_vnavi = getattr(self, "auto_overtake_settings_vnavi", OVERTAKE_DISABLED)
 
@@ -83,7 +84,9 @@ class AutoOvertakeServMixin:
       self._init_auto_overtake()
     ao = self.auto_overtake
     vnavi = getattr(self, "vehicle_navi_tbt_active", False) and getattr(self, "vehicleNaviAtcSeparateSettings", False)
-    ao.set_params(*(self.auto_overtake_settings_vnavi if vnavi else self.auto_overtake_settings))
+    if ao.state == "idle":
+      self.overtake_vnavi = vnavi  # guidance switching between TMAP and stock navi must not end a running pass
+    ao.set_params(*(self.auto_overtake_settings_vnavi if self.overtake_vnavi else self.auto_overtake_settings))
     if self.carrotCmdIndex != self.overtake_seen_index:
       # App, ATC display or another writer used the shared command slot.
       self.overtake_seen_index = self.carrotCmdIndex
@@ -109,6 +112,8 @@ class AutoOvertakeServMixin:
       self.debugText += f" 복귀대기:{ao.return_reason}" if ao.return_reason else " 복귀준비"
     elif out.status != "idle":
       self.debugText += f" OT:{out.status}"
+    elif now < ao.ended_until and ao.ended_reason:
+      self.debugText += f" 추월종료:{ao.ended_reason}"
     elif ao.block_reason != REASON_NO_SLOW_LEAD:
       # Held up by a slower lead: show which gate is closed, next to the road name.
       reason = ao.block_reason
@@ -134,7 +139,8 @@ class AutoOvertakeServMixin:
 
     return OvertakeInput(
       now=now,
-      active=bool(fresh and cc.latActive and cc.longActive and CS.cruiseState.enabled),
+      # Pressing the accelerator only overrides longActive; it neither cancels cruise nor a running pass.
+      active=bool(fresh and cc.latActive and (cc.longActive or (cc.enabled and CS.gasPressed)) and CS.cruiseState.enabled),
       brake_pressed=bool(CS.brakePressed),
       gas_pressed=bool(CS.gasPressed),
       steering_pressed=bool(CS.steeringPressed),

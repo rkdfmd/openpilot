@@ -13,6 +13,8 @@ def overtake_status(road_name: str) -> str:
   last = road_name.rsplit(" ", 1)[-1]
   if last.startswith("OT:"):
     return STATES.get(last[3:], "")
+  if last.startswith("추월종료:"):
+    return f"추월 종료: {last[5:]}"
   for word in ("추월", "복귀"):
     if last == word + "준비":
       return word + " 준비"
@@ -31,6 +33,6 @@ def draw_overtake_status(rect: rl.Rectangle, sm, font) -> None:
   if not text:
     return
   from openpilot.system.ui.lib.text_draw import draw_text_ui_style
-  color = rl.Color(255, 200, 60, 255) if "대기" in text else rl.GREEN
+  color = rl.Color(255, 200, 60, 255) if "대기" in text or "종료" in text else rl.GREEN
   draw_text_ui_style(text, rect.x + rect.width / 2, rect.y + rect.height * .32, 50, color, font=font,
                      border_width=2.0, shadow_offset=4.0)

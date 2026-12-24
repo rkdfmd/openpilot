@@ -1,6 +1,8 @@
 """AutoOvertake decision logic: start gates, sequence, aborts and set-speed restoration."""
 from dataclasses import replace
 
+import pytest
+
 from openpilot.selfdrive.carrot.auto_overtake import (
   AutoOvertake, OvertakeInput, IDLE, CHANGE_LEFT, PASSING, CHANGE_RIGHT,
   LC_OFF, LC_PRE, LC_STARTING, LC_FINISHING, ONCOMING_LOCKOUT_S,
@@ -209,7 +211,9 @@ def test_driver_brake_while_passing_restores_set_speed():
   inp = boost(ao, replace(inp, lead_status=False))
   inp = replace(inp, brake_pressed=True, active=False)
   out, speeds, inp = run(ao, inp, 1.5)
-  assert ao.state == IDLE and speeds == [100]
+  assert ao.state == PASSING and speeds == [100] and ao.return_reason == "브레이크"
+  out, _, _ = run(ao, inp, 9.0)
+  assert ao.state == IDLE and ao.ended_reason
 
 
 def test_driver_set_speed_change_is_kept():
@@ -219,7 +223,7 @@ def test_driver_set_speed_change_is_kept():
   inp = boost(ao, replace(inp, lead_status=False))
   out, _, inp = run(ao, inp, 1.5)
   inp = replace(inp, v_cruise_kph=120.0, active=False)
-  out, speeds, inp = run(ao, inp, 2.0)
+  out, speeds, inp = run(ao, inp, 11.0)
   assert ao.state == IDLE and speeds == []
 
 
@@ -280,7 +284,7 @@ def test_boost_that_never_took_effect_is_not_restored():
   out, speeds, inp = run(ao, replace(inp, lead_status=False), 0.5)
   assert speeds == [110]
   out, speeds, inp = run(ao, replace(inp, active=False), 3.0)  # set speed stayed 100
-  assert ao.state == IDLE and speeds == []
+  assert ao.state == PASSING and speeds == []
 
 
 def lane_requests(ao, inp, phases):
@@ -473,3 +477,33 @@ def test_unaccepted_return_is_tried_again():
     out, _, inp = run(ao, inp, DT)
     lanes.append(out.lane)
   assert "NONE" in lanes and lanes[-1] == "RIGHT" and ao.state == CHANGE_RIGHT
+
+
+@pytest.mark.parametrize("change", [
+  {"active": False},                               # one unreadable or invalid input
+  {"brake_pressed": True, "active": False},
+  {"lc_state": LC_PRE, "lc_dir": "none"},          # our own left lamp is still lit after the change
+])
+def test_short_interruption_while_passing_still_returns(change):
+  ao, inp = in_left_lane(right_leads=((35.0, -3.0),))
+  _, _, inp = run(ao, inp, 1.0)
+  _, _, inp = run(ao, replace(inp, right_leads=(), **change), 1.0)  # the slower car vanishes at the same time
+  assert ao.state == PASSING and ao.return_reason
+  out, _, _ = run(ao, replace(inp, active=True, brake_pressed=False, lc_state=LC_OFF, lc_dir="none"), 4.6)
+  assert out.lane == "RIGHT"
+
+
+def test_interruption_during_the_left_change_keeps_the_pass():
+  ao = make(boost=0)
+  inp = start_overtake(ao)
+  _, _, inp = run(ao, replace(inp, lc_state=LC_STARTING, lc_dir="left"), 1.0)
+  out, _, inp = run(ao, replace(inp, active=False, slot_owned=False), 0.2)
+  assert ao.state == CHANGE_LEFT and out.lane == "NONE"
+  _, _, inp = run(ao, replace(inp, active=True, lc_state=LC_FINISHING), 0.2)
+  assert ao.state == PASSING
+
+
+def test_driver_lane_change_ends_the_pass_and_is_named():
+  ao, inp = in_left_lane()
+  _, _, inp = run(ao, replace(inp, lc_state=LC_STARTING, lc_dir="right"), 0.1)
+  assert ao.state == IDLE and ao.ended_reason == "운전자차로변경" and inp.now < ao.ended_until

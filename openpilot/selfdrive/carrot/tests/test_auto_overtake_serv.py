@@ -235,3 +235,33 @@ def test_exit_ramp_and_guardrail_are_not_in_the_next_lane():
   serv._init_auto_overtake()
   inp = serv._overtake_input(sm, cs, 100.0, True, False, False)
   assert inp.right_leads == ((60.0, -1.0),) and inp.side_radar
+
+
+def test_accelerator_and_guidance_source_do_not_end_a_running_pass():
+  cs, sm, _, _ = make_inputs()
+  serv = Serv()
+  serv._init_auto_overtake()
+  sm['carControl'].enabled, sm['carControl'].longActive, cs.gasPressed = True, False, True
+  assert serv._overtake_input(sm, cs, 100.0, True, False, False).active
+  cs.gasPressed = False
+  assert not serv._overtake_input(sm, cs, 100.0, True, False, False).active
+
+  serv.auto_overtake_settings, serv.auto_overtake_settings_vnavi = (True, 5, 5, 0, 3, 0), (False, 5, 5, 0, 3, 0)
+  sm['carControl'].longActive = True
+  serv.auto_overtake.state, serv.auto_overtake.state_time = "pass", 100.0
+  serv.vehicle_navi_tbt_active = serv.vehicleNaviAtcSeparateSettings = True
+  run(serv, sm, cs, 100.0, 5)
+  assert serv.auto_overtake.state == "pass"
+
+
+def test_ended_pass_is_explained_on_screen():
+  cs, sm, rs, mv = make_inputs()
+  rs.leadOne.status = False
+  serv = Serv()
+  serv._init_auto_overtake()
+  serv.auto_overtake_settings = (True, 5, 5, 0, 3, 0)
+  serv.auto_overtake.state, serv.auto_overtake.state_time = "pass", 100.0
+  mv.meta.laneChangeState, mv.meta.laneChangeDirection = 'laneChangeStarting', 'right'
+  serv.debugText = ""
+  serv._update_auto_overtake(sm, cs, 100.05, True, False, False)
+  assert serv.debugText.endswith(" 추월종료:운전자차로변경")
