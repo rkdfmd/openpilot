@@ -57,7 +57,11 @@ LEFT_EMPTY_TIME_S = 4.0
 LEFT_CLEAR_S = 1.5              # the left lane must stay free this long: a radar track can drop out for a moment
 MOVING_GAP_MIN_M = 15.0
 MOVING_TTC_S = 4.0
-LEFT_REAR_GAP_MIN_M = 20.0      # rear-left corner radar; the blind spot itself only reaches a few metres back
+# Rear-left corner distance. The car reports at most 24.9 m (24.9/25.0 also mean "nothing"), so a fast car farther
+# back cannot be seen at all: use the whole range, and keep watching it until the line is crossed.
+LEFT_REAR_RANGE_M = 24.5
+LEFT_REAR_WORKS_M = 20.0
+LEFT_REAR_CONFIRM_S = 0.1       # during the change, ignore a single odd sample
 RIGHT_TRACK_RANGE_M = 60.0
 RIGHT_TRACK_PASSED_M = 12.0
 RIGHT_TRACK_JUMP_M = 15.0
@@ -72,6 +76,7 @@ ENDED_LABELS = {
   "command slot taken": "다른명령",
   "oncoming": "마주오는차",
   "car ahead in the target lane": "옆차로앞차",
+  "car coming from behind": "왼쪽뒤차접근",
   "opposite lane change": "반대차로변경",
   "lane change cancelled": "차로변경취소",
   "lane change too long": "차로변경지연",
@@ -136,7 +141,8 @@ class AutoOvertake:
     self.enabled = False
     self.switched_on = True       # the long LFA press; carrot_serv starts every drive with False
     self.left_blocked_time = -math.inf
-    self.left_rear_works = False  # the rear distance has shown a clear lane, so a short one is a real car
+    self.left_rear_max = 0.0      # longest rear distance shown so far; far enough proves that the value works
+    self.left_rear_since = None   # a car has been reported behind on the left since then
     self.speed_diff_kph = 5.0
     self.sustain_s = 5.0
     self.boost_kph = 10.0
@@ -179,6 +185,7 @@ class AutoOvertake:
     self.saw_pre = False
     self.saw_starting = False
     self.aborting = False
+    self.rear_abort = False
     self.signalled = False
     self.lamp_seen = False
     self.boost_allowed = False
@@ -197,6 +204,7 @@ class AutoOvertake:
     self.saw_pre = False
     self.saw_starting = False
     self.aborting = False
+    self.rear_abort = False
     self.signalled = False
     self.lamp_seen = False
 
@@ -273,8 +281,13 @@ class AutoOvertake:
                for d, vr in leads)
 
   def _left_rear_car(self, inp):
-    """A car close behind in the left lane. A value that never showed a clear lane is not trusted."""
-    return self.left_rear_works and _finite(inp.left_rear_d) and 0.0 < inp.left_rear_d < LEFT_REAR_GAP_MIN_M
+    """A car behind in the left lane, as far back as the sensor reports. A value that never got long is not trusted."""
+    limit = min(LEFT_REAR_RANGE_M, self.left_rear_max - 0.3)
+    return self.left_rear_max >= LEFT_REAR_WORKS_M and _finite(inp.left_rear_d) and 0.0 < inp.left_rear_d < limit
+
+  def _left_rear_approach(self, inp):
+    """The lane behind was empty at the start, so a car now in range is faster than us."""
+    return self.left_rear_since is not None and inp.now - self.left_rear_since >= LEFT_REAR_CONFIRM_S
 
   def _right_front_clear(self, inp):
     """Do not return right next to or just behind another slower car.
@@ -351,7 +364,12 @@ class AutoOvertake:
     now = inp.now
     speed_cmd = None
     self.side_radar_seen |= inp.side_radar
-    self.left_rear_works |= _finite(inp.left_rear_d) and inp.left_rear_d >= LEFT_REAR_GAP_MIN_M
+    if _finite(inp.left_rear_d):
+      self.left_rear_max = max(self.left_rear_max, inp.left_rear_d)
+    if not self._left_rear_car(inp):
+      self.left_rear_since = None
+    elif self.left_rear_since is None:
+      self.left_rear_since = now
     if self._left_blocked(inp):
       self.left_blocked_time = now
     if self._oncoming(inp):
@@ -445,6 +463,8 @@ class AutoOvertake:
         return
       if self._danger_ahead(inp.right_leads if returning else inp.left_leads) or inp.brake_pressed:
         self.aborting = True
+      if not returning and self._left_rear_approach(inp):
+        self.aborting = self.rear_abort = True
       if self.aborting:
         self._set_lane("ABORT", now)  # DesireHelper goes back to the lane unless the line is already crossed
       elif paused or not inp.slot_owned:
@@ -487,7 +507,12 @@ class AutoOvertake:
 
     if self.saw_starting:
       if inp.lc_state in (LC_OFF, LC_PRE):
-        self._finish(inp, False, "car ahead in the target lane" if self.aborting and not inp.brake_pressed else "lane change cancelled")
+        reason = "lane change cancelled"
+        if self.rear_abort:
+          reason = "car coming from behind"
+        elif self.aborting and not inp.brake_pressed:
+          reason = "car ahead in the target lane"
+        self._finish(inp, False, reason)
       elif elapsed > CHANGE_TOTAL_TIMEOUT_S:
         self._finish(inp, False, "lane change too long")
       return

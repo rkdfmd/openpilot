@@ -560,3 +560,24 @@ def test_car_close_ahead_or_braking_aborts_a_moving_change():
     assert out.lane == "ABORT"
     out, _, _ = run(ao, replace(inp, lc_state=LC_OFF, lc_dir="none"), 0.1)
     assert out.lane == "NONE" and ao.state == IDLE and ao.ended_reason
+
+
+def test_fast_car_from_behind_uses_the_whole_sensor_range():
+  ao = make()
+  run(ao, eligible(left_rear_d=24.9), 1.0)
+  out, _, inp = run(ao, eligible(left_rear_d=23.0), 10.0)
+  assert out.lane == "NONE" and ao.block_reason == "왼쪽뒤차"
+  out, _, _ = run(ao, replace(inp, left_rear_d=24.9), 2.0)  # 24.9 is the "nothing there" value
+  assert out.lane == "LEFT"
+
+
+def test_car_coming_from_behind_aborts_a_moving_change():
+  ao = make()
+  run(ao, eligible(left_rear_d=24.9), 0.1)
+  inp = replace(start_overtake(ao), left_rear_d=24.9, lc_state=LC_STARTING, lc_dir="left")
+  out, _, inp = run(ao, inp, 0.5)
+  assert out.lane == "LEFT"
+  out, _, inp = run(ao, replace(inp, left_rear_d=22.0), 0.3)
+  assert out.lane == "ABORT"
+  out, _, _ = run(ao, replace(inp, lc_state=LC_OFF, lc_dir="none"), 0.1)
+  assert out.lane == "NONE" and ao.ended_reason == "왼쪽뒤차접근"
