@@ -156,7 +156,7 @@ def test_block_reason_is_shown_only_behind_a_slow_lead():
     assert serv.carrotCmd == ""
     return serv.debugText
 
-  assert text() == " 추월준비"
+  assert text() == " 추월대기:앞차확인5초"
   assert text(highway=False) == " 추월대기:고속도로아님"
   assert text(exit_near=True) == " 추월대기:분기2km이내"
   assert text(lambda cs, rs: setattr(cs, 'leftLaneLine', 0)) == " 추월대기:차선정보없음"

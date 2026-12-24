@@ -377,3 +377,24 @@ def test_unlit_indicator_ends_the_attempt_and_is_named():
     assert out.lane == "NONE" and ao.state == IDLE
     run(ao, replace(inp, lc_state=LC_OFF, lc_dir="none", signalling=False, blinker_on=False), 0.2)
     assert ao.block_reason == reason
+
+
+def test_green_status_starts_within_a_second_after_a_solid_line():
+  ao = make()
+  out, _, inp = run(ao, eligible(left_line_raw=11), 8.0)
+  assert out.lane == "NONE" and ao.block_reason == "왼쪽차선11"
+  inp, frames = replace(inp, left_line_raw=10), 0
+  while ao.lane == "NONE":
+    out, _, inp = run(ao, inp, DT)
+    assert ao.lane == "LEFT" or ao.block_reason == ""  # green until it starts
+    frames += 1
+  assert frames * DT <= 0.5
+
+
+def test_green_status_is_not_shown_while_the_lead_time_is_counting():
+  ao = make()
+  _, _, inp = run(ao, eligible(), 2.0)
+  assert ao.block_reason.startswith("앞차확인")
+  _, _, inp = run(ao, replace(inp, lead_status=False), 0.1)
+  out, _, _ = run(ao, replace(inp, lead_status=True), 4.5)  # a lost lead counts again from zero
+  assert out.lane == "NONE" and ao.block_reason == "앞차확인1초"

@@ -38,6 +38,7 @@ PASS_TIMEOUT_S = 40.0
 COOLDOWN_SUCCESS_S = 20.0
 COOLDOWN_ABORT_S = 60.0
 CMD_SPACING_S = 0.5
+READY_CONFIRM_S = 0.3           # every start gate open this long; the last part of sustain_s behind the lead
 BOOST_SETTLE_S = 1.0
 SET_SPEED_TOLERANCE_KPH = 1.5
 LEFT_LANE_PROB_MIN = 0.5
@@ -134,6 +135,7 @@ class AutoOvertake:
     self.withdraw_until = 0.0
     self.lane = "NONE"
     self.cond_since = None
+    self.lead_since = None        # slower lead holding us back, whatever the other gates say
     self.saw_pre = False
     self.saw_starting = False
     self.signalled = False
@@ -278,6 +280,8 @@ class AutoOvertake:
   def _idle_block_reason(self, inp):
     """First closed start gate as a short on-screen label, or "" when a pass may start."""
     now = inp.now
+    lead_time = now - self.lead_since if self.lead_since is not None else 0.0
+    lead_left = round(self.sustain_s - READY_CONFIRM_S - lead_time, 3)
     checks = (
       (self.enabled, "꺼짐"),
       (_finite(inp.v_ego, inp.v_cruise_kph) and self._slow_lead(inp), REASON_NO_SLOW_LEAD),
@@ -300,18 +304,23 @@ class AutoOvertake:
       (inp.lc_state == LC_OFF, "차로변경중"),
       (not self.boost_active, "속도복귀중"),
       (inp.slot_quiet, "다른명령"),
+      (lead_left <= 0, f"앞차확인{math.ceil(lead_left)}초"),
     )
     return next((reason for ok, reason in checks if not ok), "")
 
   def _update_idle(self, inp):
     now = inp.now
+    if not (inp.active and _finite(inp.v_ego, inp.v_cruise_kph) and self._slow_lead(inp)):
+      self.lead_since = None
+    elif self.lead_since is None:
+      self.lead_since = now
     self.block_reason = self._idle_block_reason(inp)
     if self.block_reason:
       self.cond_since = None
       return
     if self.cond_since is None:
       self.cond_since = now
-    if now - self.cond_since < self.sustain_s or now - self.last_cmd_time < CMD_SPACING_S:
+    if now - self.cond_since < READY_CONFIRM_S or now - self.last_cmd_time < CMD_SPACING_S:
       return
     self.original_kph = inp.v_cruise_kph
     self.boost_observed = None
