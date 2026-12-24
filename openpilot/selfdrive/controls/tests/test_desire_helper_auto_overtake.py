@@ -106,3 +106,68 @@ class TestDesireHelperAutoOvertake:
                        atc_valid=True)
     assert self.helper.lane_change_state == log.LaneChangeState.laneChangeStarting
     assert not self.helper.overtake_lane_change
+
+  def _signal(self):
+    return self.helper.auto_turn_signal if self.helper.auto_turn_signal_lane_change else log.LaneChangeDirection.none
+
+  def test_indicator_leads_the_change_and_stays_on_until_it_ends(self):
+    for arg, direction in (("LEFT", log.LaneChangeDirection.left), ("RIGHT", log.LaneChangeDirection.right)):
+      self.setup_method()
+      self.helper.right.__dict__.update({k: v for k, v in self.helper.left.__dict__.items() if k != "name"})
+      self.helper._overtake_lamp_output = lambda: True
+      self.carrot_man.carrotArg = arg
+      self._run(2, 0.1)
+      frames = 0
+      while self.helper.lane_change_state == log.LaneChangeState.preLaneChange:
+        assert self._signal() == direction
+        frames += 1
+        self._run(1, 0.1)
+      assert 58 <= frames <= 62  # about 3 s at 20 Hz
+      assert self.helper.lane_change_state == log.LaneChangeState.laneChangeStarting
+      while self.helper.lane_change_state != log.LaneChangeState.off:
+        assert self._signal() == direction
+        if self.helper.lane_change_state == log.LaneChangeState.laneChangeFinishing:
+          self.carrot_man.carrotArg = "NONE"
+        self._run(1, 0.0)
+      assert self._signal() == log.LaneChangeDirection.none
+
+  def test_withdrawn_request_turns_the_indicator_off_without_moving(self):
+    self.helper._overtake_lamp_output = lambda: True
+    self._run(20, 0.1)
+    assert self._signal() == log.LaneChangeDirection.left
+    self.carrot_man.carrotArg = "NONE"
+    self._run(1, 0.1)
+    assert self._signal() == log.LaneChangeDirection.none
+    self._run(80, 0.1)
+    assert self.helper.lane_change_state == log.LaneChangeState.off
+
+  def test_blocked_lane_at_the_end_of_the_lead_time_does_not_start(self):
+    self.helper._overtake_lamp_output = lambda: True
+    self._run(30, 0.1)
+    self.helper.left.lane_change_available = self.helper.left.lane_change_available_geom = False
+    self._run(60, 0.1)
+    assert self.helper.lane_change_state == log.LaneChangeState.preLaneChange
+
+  def test_oncoming_return_does_not_wait_for_the_indicator(self):
+    self.helper.right.__dict__.update({k: v for k, v in self.helper.left.__dict__.items() if k != "name"})
+    self.helper._overtake_lamp_output = lambda: True
+    self.carrot_man.carrotArg = "RIGHT_NOW"
+    self._run(3, 0.1)
+    assert self.helper.lane_change_state == log.LaneChangeState.laneChangeStarting
+    assert self._signal() == log.LaneChangeDirection.right
+
+  def test_our_own_lamp_is_not_read_as_a_driver_request(self):
+    import time
+    self.helper.kick_supported = self.helper.boundary_indicator_supported = True
+    self.helper._overtake_lamp_output = lambda: True
+    started = None
+    for frame in range(75):
+      car = make_car_state(left_blinker=frame > 10 and frame % 14 < 7)  # flashing lamp
+      car.turnSignalDriverValid, car.turnSignalDriverDirection = True, 0
+      if frame > 5:
+        self.helper.boundary_indicator.own(time.monotonic(), 1)
+      self.helper.update(car, SimpleNamespace(), True, 0.1, self.carrot_man, SimpleNamespace(), atc_valid=True)
+      if started is None and self.helper.lane_change_state == log.LaneChangeState.laneChangeStarting:
+        started = frame
+    assert started is not None and 58 <= started <= 63
+    assert self.helper.overtake_lane_change

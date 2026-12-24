@@ -953,7 +953,7 @@ class DesireHelper(AutoOvertakeDesireMixin):
                 self.carrot_lane_change_count = 0
                 self.lane_change_state = LaneChangeState.off
                 self.lane_change_direction = LaneChangeDirection.none
-              if can_start:
+              if can_start and self._overtake_signalled(driver_enabled, carrotMan):  # lfa2 AutoOvertake
                 self.lane_change_state = LaneChangeState.laneChangeStarting
                 self._overtake_start(driver_enabled, carrotMan)  # lfa2 AutoOvertake
 
@@ -1090,6 +1090,7 @@ class DesireHelper(AutoOvertakeDesireMixin):
       elif self.lane_change_state == LaneChangeState.laneChangeStarting and atc_lane_change_only:
         self.auto_turn_signal = self.lane_change_direction
         self.auto_turn_signal_lane_change = True
+    self._overtake_lamp(driver_enabled, carrotMan)  # lfa2 AutoOvertake
     return self.desire
 
   def _update_auto_signal(self, carstate, carrot_man, lateral_active, atc_enabled, atc_st, driver_st, previous,

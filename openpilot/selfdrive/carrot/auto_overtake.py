@@ -129,6 +129,8 @@ class AutoOvertake:
   def _reset_maneuver(self, now):
     self.state = IDLE
     self.state_time = now
+    self.pass_time = now
+    self.withdraw_until = 0.0
     self.lane = "NONE"
     self.cond_since = None
     self.saw_pre = False
@@ -356,7 +358,18 @@ class AutoOvertake:
         self._finish(inp, False, "lane change too long")
       return
 
-    # Not started yet: the request may still wait for DesireHelper admission.
+    # Not started yet: the request may still wait for DesireHelper admission or its indicator lead time.
+    # Traffic can change meanwhile: withdraw without a penalty and decide again from the start.
+    if returning and (inp.right_bsd or inp.right_line_raw not in DASHED_LINES or not self._right_front_clear(inp)):
+      self._set_lane("NONE", now)
+      self._enter(PASSING, self.pass_time)  # keep the pass timeout running
+      self.clear_since = None
+      self.withdraw_until = now + 1.0
+      return
+    if not returning and (inp.left_bsd or not self._left_front_ok(inp)):
+      self._reset_maneuver(now)
+      self.last_cmd_time = now
+      return
     if self.saw_pre and inp.lc_state == LC_OFF:
       self._finish(inp, False, "request cancelled")
     elif elapsed > CHANGE_START_TIMEOUT_S:
@@ -374,6 +387,8 @@ class AutoOvertake:
       self._finish(inp, False, "driver")
       return None
     own_tail = inp.lc_state == LC_FINISHING and inp.lc_dir == "left"
+    # A return request withdrawn while signalling takes a few frames to leave preLaneChange.
+    own_tail = own_tail or (inp.lc_state == LC_PRE and inp.lc_dir == "right" and now < self.withdraw_until)
     if inp.lc_state != LC_OFF and not own_tail:
       self._finish(inp, False, "driver lane change")
       return None
@@ -417,8 +432,9 @@ class AutoOvertake:
         self.clear_since = now
       delay = 0.0 if emergency else self.return_delay_s
       if now - self.clear_since >= delay and speed_cmd is None and now - self.last_cmd_time >= CMD_SPACING_S:
+        self.pass_time = self.state_time
         self._enter(CHANGE_RIGHT, now)
-        self._set_lane("RIGHT", now)
+        self._set_lane("RIGHT_NOW" if emergency else "RIGHT", now)
         print("AutoOvertake: return right")
         return None
     else:

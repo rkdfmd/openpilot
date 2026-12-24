@@ -338,3 +338,32 @@ def test_return_cancelled_by_blind_spot_stays_left_and_restores():
   assert ao.state == IDLE and out.lane == "NONE" and speeds == [100]
   out, _, inp = run(ao, replace(inp, right_bsd=False), 20.0)
   assert out.lane == "NONE"  # no automatic retry: the driver moves back
+
+
+def test_left_request_is_withdrawn_while_signalling_when_a_car_appears():
+  for change in ({"left_bsd": True}, {"left_leads": ((10.0, 0.0),)}):
+    ao = make()
+    inp = replace(start_overtake(ao), lc_state=LC_PRE, lc_dir="left")
+    out, _, inp = run(ao, inp, 1.0)
+    assert out.lane == "LEFT"
+    out, _, inp = run(ao, replace(inp, **change), 0.1)
+    assert out.lane == "NONE" and ao.state == IDLE
+    # No abort penalty: once clear, a new pass needs only the usual hold time.
+    clear = replace(inp, left_bsd=False, left_leads=(), lc_state=LC_OFF, lc_dir="none")
+    out, _, _ = run(ao, clear, 5.3)
+    assert out.lane == "LEFT"
+
+
+def test_return_waits_again_when_the_right_lane_closes_while_signalling():
+  ao = make(boost=0)
+  inp = start_overtake(ao)
+  _, inp = complete_change(ao, inp, "left")
+  _, _, inp = run(ao, replace(inp, lead_status=False, right_bsd=True), 1.0)
+  out, _, inp = run(ao, replace(inp, right_bsd=False), 3.3)
+  assert out.lane == "RIGHT" and ao.state == CHANGE_RIGHT
+  out, _, inp = run(ao, replace(inp, lc_state=LC_PRE, lc_dir="right"), 1.0)
+  assert out.lane == "RIGHT"
+  out, _, inp = run(ao, replace(inp, right_bsd=True), 0.1)
+  assert out.lane == "NONE" and ao.state == PASSING
+  out, _, inp = run(ao, replace(inp, right_bsd=False, lc_state=LC_OFF, lc_dir="none"), 3.3)
+  assert out.lane == "RIGHT"
