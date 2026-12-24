@@ -10,6 +10,7 @@ from openpilot.selfdrive.carrot.auto_overtake import (
 
 DT = 0.05
 KPH = 1 / 3.6
+WITHDRAWN = ("NONE", "ABORT")  # neither requests a change; "ABORT" also cancels one that just started
 
 
 def eligible(now=0.0, **kw):
@@ -17,7 +18,7 @@ def eligible(now=0.0, **kw):
   values = {
     "now": now, "active": True, "v_ego": 90 * KPH, "v_cruise_kph": 100.0, "highway": True, "lane": 2, "lane_count": 3,
     "left_line_raw": 10, "right_line_raw": 10, "left_lane_prob": 0.9, "left_bsd": False, "right_bsd": False,
-    "lead_status": True, "lead_d": 35.0, "lead_v": 88 * KPH, "radar_ok": True, "side_radar": True,
+    "lead_status": True, "lead_d": 35.0, "lead_v": 88 * KPH, "radar_ok": True, "side_radar": True, "bsd_ok": True,
   }
   values.update(kw)
   return OvertakeInput(**values)
@@ -123,6 +124,7 @@ def test_requires_motorway_speed_and_slow_lead():
     {"left_leads": ((80.0, 1.0),)},   # faster than the lead, but still well below the set speed
     {"left_leads": ((28.0, 1.5),)},   # about one second ahead
     {"left_leads": ((70.0, 8.0),)},   # faster than us, but the lane is not empty
+    {"bsd_ok": False},                # no fresh blind-spot message
     {"side_radar": False},            # nothing could show a car in the left lane
     {"left_leads": ((10.0, 5.0),)},   # too close in the left lane
   )
@@ -191,7 +193,7 @@ def test_request_cancelled_before_start_and_start_timeout():
   inp = start_overtake(ao)
   out, _, inp = run(ao, replace(inp, lc_state=LC_PRE, lc_dir="left"), 0.5)
   out, _, inp = run(ao, replace(inp, lc_state=LC_OFF, lc_dir="none"), 0.2)
-  assert ao.state == IDLE and out.lane == "NONE"
+  assert ao.state == IDLE and out.lane in WITHDRAWN
 
   ao = make()
   inp = start_overtake(ao)
@@ -205,7 +207,7 @@ def test_left_line_turning_yellow_before_start_aborts():
   ao = make()
   inp = start_overtake(ao)
   out, _, inp = run(ao, replace(inp, lc_state=LC_PRE, lc_dir="left", left_line_raw=20), 0.2)
-  assert ao.state == IDLE and out.lane == "NONE"
+  assert ao.state == IDLE and out.lane in WITHDRAWN
 
 
 def test_driver_brake_while_passing_restores_set_speed():
@@ -271,7 +273,7 @@ def test_disabling_mid_maneuver_releases_the_request():
   inp = start_overtake(ao)
   ao.set_params(False, 5, 5, 10, 3, 0)
   out = ao.update(replace(inp, now=inp.now + DT))
-  assert ao.state == IDLE and out.lane == "NONE"
+  assert ao.state == IDLE and out.lane in WITHDRAWN
 
 
 def test_foreign_command_slot_write_aborts():
@@ -357,7 +359,7 @@ def test_left_request_is_withdrawn_while_signalling_when_a_car_appears():
     out, _, inp = run(ao, inp, 1.0)
     assert out.lane == "LEFT"
     out, _, inp = run(ao, replace(inp, **change), 0.1)
-    assert out.lane == "NONE" and ao.state == IDLE
+    assert out.lane in WITHDRAWN and ao.state == IDLE
     # No abort penalty: once clear, a new pass needs only the usual hold time.
     clear = replace(inp, left_bsd=False, left_leads=(), lc_state=LC_OFF, lc_dir="none")
     out, _, _ = run(ao, clear, 5.3)
@@ -374,7 +376,7 @@ def test_return_waits_again_when_the_right_lane_closes_while_signalling():
   out, _, inp = run(ao, replace(inp, lc_state=LC_PRE, lc_dir="right"), 1.0)
   assert out.lane == "RIGHT"
   out, _, inp = run(ao, replace(inp, right_bsd=True), 0.1)
-  assert out.lane == "NONE" and ao.state == PASSING
+  assert out.lane in WITHDRAWN and ao.state == PASSING
   out, _, inp = run(ao, replace(inp, right_bsd=False, lc_state=LC_OFF, lc_dir="none"), 3.3)
   assert out.lane == "RIGHT"
 
@@ -384,7 +386,7 @@ def test_unlit_indicator_ends_the_attempt_and_is_named():
     ao = make()
     inp = replace(start_overtake(ao), lc_state=LC_PRE, lc_dir="left", signalling=True, blinker_on=lamp)
     out, _, inp = run(ao, inp, 8.3)
-    assert out.lane == "NONE" and ao.state == IDLE
+    assert out.lane in WITHDRAWN and ao.state == IDLE
     run(ao, replace(inp, lc_state=LC_OFF, lc_dir="none", signalling=False, blinker_on=False), 0.2)
     assert ao.block_reason == reason
 
@@ -522,7 +524,7 @@ def test_car_behind_on_the_left_cancels_the_indicator_before_moving():
   out, _, inp = run(ao, inp, 1.0)
   assert out.lane == "LEFT"
   out, _, inp = run(ao, replace(inp, left_rear_d=12.0), 0.1)
-  assert out.lane == "NONE" and ao.state == IDLE
+  assert out.lane == "ABORT" and ao.state == IDLE
   out, _, inp = run(ao, replace(inp, lc_state=LC_OFF, lc_dir="none", signalling=False), 10.0)
   assert out.lane == "NONE" and ao.block_reason == "왼쪽뒤차"
   out, _, _ = run(ao, replace(inp, left_rear_d=0.0), 3.7)
@@ -539,7 +541,7 @@ def test_slow_car_appearing_in_the_left_lane_stops_the_signalling_pass():
   ao = make()
   inp = replace(start_overtake(ao), lc_state=LC_PRE, lc_dir="left", signalling=True)
   out, _, _ = run(ao, replace(inp, left_leads=((70.0, -1.0),)), 0.1)
-  assert out.lane == "NONE" and ao.state == IDLE
+  assert out.lane in WITHDRAWN and ao.state == IDLE
 
 
 def test_left_radar_dropout_does_not_open_the_lane():
@@ -553,7 +555,7 @@ def test_left_radar_dropout_does_not_open_the_lane():
 
 
 def test_car_close_ahead_or_braking_aborts_a_moving_change():
-  for change in ({"left_leads": ((22.0, -5.0),)}, {"brake_pressed": True, "active": False}):
+  for change in ({"left_near": ((22.0, -5.0),)}, {"left_near": ((0.0, 6.0),)}, {"brake_pressed": True, "active": False}):
     ao = make()
     inp = replace(start_overtake(ao), lc_state=LC_STARTING, lc_dir="left")
     out, _, inp = run(ao, inp, 0.5)
@@ -561,7 +563,7 @@ def test_car_close_ahead_or_braking_aborts_a_moving_change():
     out, _, inp = run(ao, replace(inp, **change), 0.1)
     assert out.lane == "ABORT"
     out, _, _ = run(ao, replace(inp, lc_state=LC_OFF, lc_dir="none"), 0.1)
-    assert out.lane == "NONE" and ao.state == IDLE and ao.ended_reason
+    assert out.lane in WITHDRAWN and ao.state == IDLE and ao.ended_reason
 
 
 def test_fast_car_from_behind_uses_the_whole_sensor_range():
@@ -582,4 +584,59 @@ def test_car_coming_from_behind_aborts_a_moving_change():
   out, _, inp = run(ao, replace(inp, left_rear_d=22.0), 0.3)
   assert out.lane == "ABORT"
   out, _, _ = run(ao, replace(inp, lc_state=LC_OFF, lc_dir="none"), 0.1)
-  assert out.lane == "NONE" and ao.ended_reason == "왼쪽뒤차접근"
+  assert out.lane in WITHDRAWN and ao.ended_reason == "왼쪽뒤차접근"
+
+
+def moving_left(ao=None):
+  ao = ao or make()
+  _, _, inp = run(ao, replace(start_overtake(ao), lc_state=LC_STARTING, lc_dir="left"), 0.5)
+  return ao, inp
+
+
+def test_signalling_ends_when_the_view_is_lost_or_nothing_is_left_to_pass():
+  for change, held in (({"radar_ok": False}, 0), ({"bsd_ok": False}, 0), ({"lead_status": False}, 0.4), ({"lead_v": 105 * KPH}, 0.4)):
+    ao = make()
+    inp = replace(start_overtake(ao), lc_state=LC_PRE, lc_dir="left", signalling=True)
+    if held:  # a lead flickering for a moment does not matter
+      out, _, _ = run(ao, replace(inp, **change), held)
+      assert out.lane == "LEFT"
+      inp = replace(inp, now=inp.now + held)
+    out, _, inp = run(ao, replace(inp, **change), 0.2)
+    assert out.lane == "ABORT" and ao.state == IDLE
+    out, _, _ = run(ao, replace(inp, lc_state=LC_OFF, lc_dir="none"), 0.6)
+    assert out.lane == "NONE" and ao.state == IDLE
+
+
+def test_oncoming_or_switching_off_during_the_move_asks_to_go_back():
+  ao, inp = moving_left()
+  out, _, inp = run(ao, replace(inp, left_leads=((60.0, -(90 + 100) * KPH),)), 0.2)
+  assert out.lane == "ABORT" and ao.state == CHANGE_LEFT
+  run(ao, replace(inp, lc_state=LC_OFF, lc_dir="none"), 0.1)
+  assert ao.ended_reason == "마주오는차"
+  ao, inp = moving_left()
+  ao.switched_on = False
+  out, _, _ = run(ao, inp, 0.2)
+  assert out.lane == "ABORT" and ao.state == IDLE
+
+
+def test_a_foreign_command_is_not_overwritten_by_the_withdrawal():
+  ao = make()
+  inp = start_overtake(ao)
+  out, _, _ = run(ao, replace(inp, slot_owned=False, slot_quiet=False), 0.1)
+  assert out.lane == "NONE" and ao.state == IDLE
+
+
+def test_return_waits_until_the_passed_car_is_far_enough_behind():
+  ao, inp = in_left_lane()
+  _, _, inp = run(ao, replace(inp, right_bsd=True, right_rear_d=24.9), 1.0)
+  out, _, inp = run(ao, replace(inp, right_bsd=False, right_rear_d=9.0), 6.0)
+  assert out.lane == "NONE" and ao.return_reason == "오른쪽뒤차"
+  out, _, inp = run(ao, replace(inp, right_rear_d=16.0), 2.2)
+  assert out.lane == "RIGHT"
+  out, _, back = run(ao, replace(inp, right_rear_d=11.0), 0.1)  # closing again while signalling
+  assert out.lane == "ABORT" and ao.state == PASSING
+  out, _, back = run(ao, replace(back, right_rear_d=16.0), 3.5)
+  assert out.lane == "RIGHT" and ao.state == CHANGE_RIGHT
+  out, _, back = run(ao, replace(back, lc_state=LC_STARTING, lc_dir="right"), 0.3)
+  out, _, _ = run(ao, replace(back, right_rear_d=8.0), 0.1)
+  assert out.lane == "ABORT"

@@ -32,9 +32,9 @@ def side_cars(points, path_x, path_y, v_ego, lead_d=None, lead_v=0.0):
   left, right, seen = [], [], False
   if len(path_x) < 2 or len(path_x) != len(path_y):
     return (), (), False
-  for p in points:
+  for p in points:  # a car beside us has d = 0
     d, y, v_rel = float(p.dRel), float(p.yRel), float(p.vRel)
-    if not p.measured or str(p.radarSource) == "scc" or not all(map(math.isfinite, (d, y, v_rel))) or not 0.0 < d <= MAX_RANGE_M:
+    if not p.measured or str(p.radarSource) == "scc" or not all(map(math.isfinite, (d, y, v_rel))) or not 0.0 <= d <= MAX_RANGE_M:
       continue
     offset, v = y - _path_left(path_x, path_y, d), v_ego + v_rel
     seen |= abs(offset) > RIGHT_MIN_M

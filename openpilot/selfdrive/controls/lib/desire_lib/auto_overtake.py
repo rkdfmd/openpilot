@@ -25,6 +25,7 @@ class AutoOvertakeDesireMixin:
   overtake_signalling = False   # the indicator is requested ahead of an admitted change
   overtake_flashes = 0          # complete flashes on the target side since then
   overtake_lit_frames = 0
+  overtake_armed = False        # carrot_lane_change_count was armed by an AutoOvertake request
 
   def _overtake_lamp_output(self):
     """AutoBlinkerControl=2 with an indicator output this car may use; read once per lane change."""
@@ -76,12 +77,23 @@ class AutoOvertakeDesireMixin:
             getattr(carrotMan, "carrotCmd", "") == "OVERTAKE" and getattr(carrotMan, "carrotArg", "") in OVERTAKE_ARGS)
 
   def _overtake_blinker(self, carrotMan):
-    """Re-arms the ATC blinker request while AutoOvertake holds it; it expires 0.2 s after release or staleness."""
+    """Re-arms the ATC blinker request while AutoOvertake holds it; see _overtake_release for its end."""
     if not self._overtake_requested(carrotMan):
       return False
     self.carrot_lane_change_count = int(0.2 / DT_MDL)
     self.carrot_blinker_state = BLINKER_LEFT if carrotMan.carrotArg == "LEFT" else BLINKER_RIGHT
+    self.overtake_armed = True
     return True
+
+  def _overtake_release(self, carrotMan):
+    """A withdrawn or stale request ends on the same frame.
+
+    The 0.2 s countdown would otherwise outlive it as an ordinary request that no longer waits for the indicator,
+    and start the very change that was just withdrawn because of traffic.
+    """
+    if self.overtake_armed and not self._overtake_requested(carrotMan):
+      self.overtake_armed = False
+      self.carrot_lane_change_count = 0
 
   @staticmethod
   def _overtake_other_request(carrotMan):
@@ -98,16 +110,20 @@ class AutoOvertakeDesireMixin:
     continues like any other (driver countersteer still cancels). AutoOvertake sees the cancelled change and ends
     without retrying.
     """
-    if (self.lane_change_state != LaneChangeState.laneChangeStarting or not self.overtake_lane_change or
-        since_crossing >= 0.0 or self.crossing.y_min is None):
+    if self.lane_change_state != LaneChangeState.laneChangeStarting or not self.overtake_lane_change:
       return False
     left = self.lane_change_direction == LaneChangeDirection.left
+    torque = getattr(carstate, "steeringTorque", 0.0)
+    # The common countersteer cancel follows the held request, which may be released during the change.
+    countersteer = getattr(carstate, "steeringPressed", False) and (torque < 0 if left else torque > 0)
+    if not countersteer and (since_crossing >= 0.0 or self.crossing.y_min is None):
+      return False
     abort = (self.carrot_fresh and getattr(carrotMan, "carrotCmd", "") == "OVERTAKE" and
              getattr(carrotMan, "carrotArg", "") == "ABORT")
-    if not abort and not getattr(carstate, "leftBlindspot" if left else "rightBlindspot", False):
+    if not countersteer and not abort and not getattr(carstate, "leftBlindspot" if left else "rightBlindspot", False):
       return False
     self.lane_change_state = LaneChangeState.off
     self.lane_change_direction = LaneChangeDirection.none
     self.overtake_lane_change = False
-    self.desireLog = "OVERTAKE:ABORT" if abort else "OVERTAKE:BSD_CANCEL"
+    self.desireLog = "OVERTAKE:COUNTERSTEER" if countersteer else "OVERTAKE:ABORT" if abort else "OVERTAKE:BSD_CANCEL"
     return True

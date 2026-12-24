@@ -103,7 +103,7 @@ class AutoOvertakeServMixin:
       self.overtake_seen_index = self.carrotCmdIndex
       if self.carrotCmdIndex != self.overtake_cmd_index:
         self.overtake_foreign_time = now
-    if not ao.enabled and ao.state == "idle" and not ao.boost_active:
+    if not ao.enabled and ao.state == "idle" and ao.lane == "NONE" and not ao.boost_active:
       self.overtake_status = "idle"
       if self.carrotCmd == "OVERTAKE" and self.carrotArg != "NONE":
         self._overtake_write("OVERTAKE", "NONE")
@@ -188,8 +188,12 @@ class AutoOvertakeServMixin:
       lead_status=bool(lead.status),
       lead_d=float(lead.dRel),
       lead_v=float(lead.vLead),
+      right_rear_d=float(getattr(CS, "rightRearLongDist", 0.0)),
+      bsd_ok=bool(getattr(CS, "tbtRearInputsAvailable", False)),
       left_leads=left_leads + raw_left,
       right_leads=side_leads(radar.leadsRight, radar.leadRight, NEXT_LANE_MAX_M) + raw_right,
+      left_near=raw_left,
+      right_near=raw_right,
       # Stock SCC (track 0) and vision see only the car ahead; a side list built from them proves nothing.
       side_radar=raw_seen or any(l.status and l.radarTrackId > 0 for l in (*radar.leadsLeft, *radar.leadsRight)),
       radar_ok=bool(radar_ok),

@@ -32,6 +32,7 @@ def make_inputs():
   cs.vEgo = 90 / 3.6
   cs.vCruise = 100
   cs.cruiseState.enabled = True
+  cs.tbtRearInputsAvailable = True
   cs.leftLaneLine = 10
   cs.rightLaneLine = 10
   cs.vehicleNaviCurrentLane = 2
@@ -284,7 +285,7 @@ def test_starts_switched_off_and_the_lfa_button_state_is_shown():
   assert serv.carrotArg == "LEFT"
   serv.overtake_switched_on, serv.debugText = False, ""
   run(serv, sm, cs, now, 1)
-  assert serv.carrotArg == "NONE" and serv.debugText == " 자동추월:꺼짐"
+  assert serv.carrotArg == "ABORT" and serv.debugText == " 자동추월:꺼짐"
 
 
 def test_switch_param_is_read_with_the_settings():

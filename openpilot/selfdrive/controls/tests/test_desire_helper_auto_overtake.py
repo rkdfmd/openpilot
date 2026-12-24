@@ -210,3 +210,65 @@ class TestDesireHelperAutoOvertake:
         started = frame
     assert started is not None and 35 <= started <= 60
     assert self.helper.overtake_lane_change
+
+  def test_withdrawal_or_staleness_while_signalling_never_starts_the_change(self):
+    """The 0.2 s request countdown must not outlive the request, at any point of its cycle."""
+    for frames in range(18, 26):
+      for arg, fresh in (("NONE", True), ("ABORT", True), ("LEFT", False)):
+        self.setup_method()
+        self.helper._overtake_lamp_output = lambda: True
+        self._run(frames, 0.1)
+        assert self.helper.lane_change_state == log.LaneChangeState.preLaneChange
+        self.carrot_man.carrotArg = arg
+        for _ in range(8):
+          self.update(fresh=fresh)
+          assert self.helper.lane_change_state in (log.LaneChangeState.preLaneChange, log.LaneChangeState.off)
+        assert self.helper.lane_change_state == log.LaneChangeState.off
+
+  def test_countersteer_cancels_after_the_request_was_released(self):
+    self._run(2, 0.1)
+    self.carrot_man.carrotArg = "NONE"
+    self._run(6, 0.1)
+    assert self.helper.lane_change_state == log.LaneChangeState.laneChangeStarting
+    car = make_car_state()
+    car.steeringPressed, car.steeringTorque = True, -100.0
+    self.helper.update(car, SimpleNamespace(), True, 0.1, self.carrot_man, SimpleNamespace(), atc_valid=True)
+    assert self.helper.lane_change_state == log.LaneChangeState.off
+
+  def test_car_appearing_at_any_moment_before_the_crossing_ends_in_our_lane(self):
+    """AutoOvertake and DesireHelper together, with two frames of message delay each way."""
+    from dataclasses import replace
+    from openpilot.selfdrive.carrot.auto_overtake import AutoOvertake, LC_OFF, LC_PRE, LC_STARTING, LC_FINISHING
+    from openpilot.selfdrive.carrot.tests.test_auto_overtake import eligible
+    names = {log.LaneChangeState.off: LC_OFF, log.LaneChangeState.preLaneChange: LC_PRE,
+             log.LaneChangeState.laneChangeStarting: LC_STARTING, log.LaneChangeState.laneChangeFinishing: LC_FINISHING}
+    car_ahead = {"left_leads": ((30.0, 1.0),), "left_near": ((12.0, 1.0),)}
+    moved = 0
+    for danger_frame in range(45, 120):
+      self.setup_method()
+      self.lamp_frame = -1
+      self.helper._overtake_lamp_output = lambda: True
+      ao = AutoOvertake()
+      ao.set_params(True, 5, 2, 0, 3, 0)
+      args, states, inp, y, started = ["NONE"] * 3, [(LC_OFF, "none")] * 3, eligible(), 1.8, None
+      for frame in range(danger_frame + 25):
+        state, direction = states[-3]
+        inp = replace(inp, now=frame * 0.05, lc_state=state, lc_dir=direction, signalling=state == LC_PRE,
+                      **(car_ahead if frame >= danger_frame else {}))
+        args.append(ao.update(inp).lane)
+        self.carrot_man.carrotArg = args[-3]
+        car = make_car_state()
+        requested = self._signal() == log.LaneChangeDirection.left
+        self.lamp_frame = self.lamp_frame + 1 if requested else -1
+        car.blinkerLamp = 1 if requested and self.lamp_frame % 14 < 7 else 0
+        starting = self.helper.lane_change_state == log.LaneChangeState.laneChangeStarting
+        y = max(1.05, y - 0.02) if starting else 1.8
+        started = started or starting
+        line = SimpleNamespace(y=[-y])
+        model = SimpleNamespace(laneLines=[line, line, SimpleNamespace(y=[1.8]), line])
+        self.helper.update(car, model, True, 0.1, self.carrot_man, SimpleNamespace(), atc_valid=True)
+        left = self.helper.lane_change_direction == log.LaneChangeDirection.left
+        states.append((names[self.helper.lane_change_state], "left" if left else "none"))
+      assert self.helper.lane_change_state == log.LaneChangeState.off, danger_frame
+      moved += bool(started)
+    assert 0 < moved < 75  # both cases covered: still signalling and already moving

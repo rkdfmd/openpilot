@@ -356,6 +356,7 @@ class DesireHelper(AutoOvertakeDesireMixin):
   def _update_atc_blinker(self, carrotMan, driver_blinker_state, remote=None):
     atc_type = carrotMan.atcType
     atc_blinker_state = BLINKER_NONE
+    self._overtake_release(carrotMan)  # lfa2 AutoOvertake
 
     # 유지 카운트는 DesireHelper에서 관리
     if self.tesla_auto_signals and self._auto_app_direction:
