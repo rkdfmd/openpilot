@@ -1,0 +1,33 @@
+import sys
+from types import SimpleNamespace
+
+import pytest
+
+pytest.importorskip("pyray")
+from openpilot.selfdrive.ui.onroad import overtake_status as mod  # noqa: E402
+
+
+def test_status_is_read_from_the_road_name():
+  assert mod.overtake_status("경부고속도로 추월대기:분기2km이내") == "추월 대기: 분기2km이내"
+  assert mod.overtake_status("추월준비") == "추월 준비"
+  assert mod.overtake_status("경부고속도로 OT:left") == "추월: 왼쪽 이동"
+  assert mod.overtake_status("경부고속도로 OT:pass") == "추월 중"
+  assert mod.overtake_status("경부고속도로") == mod.overtake_status("") == ""
+
+
+def test_draws_without_a_destination_and_hides_stale_data(monkeypatch):
+  drawn = []
+  text_draw = SimpleNamespace(draw_text_ui_style=lambda text, *a, **k: drawn.append(text))
+  monkeypatch.setitem(sys.modules, "openpilot.system.ui.lib.text_draw", text_draw)
+
+  class SM(dict):
+    alive = {"carrotMan": True}
+    valid = {"carrotMan": True}
+
+  sm = SM(carrotMan=SimpleNamespace(szPosRoadName="추월대기:차선정보없음"))
+  rect = SimpleNamespace(x=0, y=0, width=2160, height=1080)
+  mod.draw_overtake_status(rect, sm, None)
+  assert drawn == ["추월 대기: 차선정보없음"]
+  sm.alive = {"carrotMan": False}
+  mod.draw_overtake_status(rect, sm, None)
+  assert len(drawn) == 1

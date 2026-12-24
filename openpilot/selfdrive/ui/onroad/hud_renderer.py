@@ -10,6 +10,7 @@ from openpilot.selfdrive.carrot.deceleration_source import (
   format_vehicle_navi_junction,
 )
 from openpilot.selfdrive.ui.onroad.exp_button import ExpButton
+from openpilot.selfdrive.ui.onroad.overtake_status import draw_overtake_status  # lfa2
 from openpilot.selfdrive.ui.ui_state import ui_state, UIStatus
 from openpilot.system.hardware.usbgpu import usbgpu_badge_state
 from openpilot.system.ui.lib.application import gui_app, FontWeight
@@ -323,6 +324,7 @@ class HudRenderer(Widget):
     badge_width = min(500, rect.width * .62)
     draw_indicator(rect.x + (rect.width-badge_width)/2, rect.y+rect.height*.16,
                    badge_width, self._font_display, 26 if rect.width > 1200 else 19)
+    draw_overtake_status(rect, ui_state.sm, self._font_display)  # lfa2
 
   def _paint(self, rect: rl.Rectangle) -> None:
 

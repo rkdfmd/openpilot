@@ -1,0 +1,35 @@
+"""lfa2 AutoOvertake status line for the comma 3/3X onroad screen.
+
+The road-name row is hidden without a destination, covered by camera guidance and shortened to fit the route card,
+so the status that carrot_serv appends to szPosRoadName is drawn on its own line as well.
+"""
+import pyray as rl
+
+STATES = {"left": "추월: 왼쪽 이동", "pass": "추월 중", "right": "추월: 복귀"}
+WAITING = "추월대기:"
+READY = "추월준비"
+
+
+def overtake_status(road_name: str) -> str:
+  """Status text from carrotMan.szPosRoadName, or "" when AutoOvertake has nothing to say."""
+  last = road_name.rsplit(" ", 1)[-1]
+  if last.startswith("OT:"):
+    return STATES.get(last[3:], "")
+  if last == READY:
+    return "추월 준비"
+  return f"추월 대기: {last[len(WAITING):]}" if last.startswith(WAITING) else ""
+
+
+def draw_overtake_status(rect: rl.Rectangle, sm, font) -> None:
+  try:
+    if not (sm.alive['carrotMan'] and sm.valid['carrotMan']):
+      return
+    text = overtake_status(str(sm['carrotMan'].szPosRoadName or ""))
+  except (AttributeError, KeyError):
+    return  # like the rest of the HUD, missing data never stops rendering
+  if not text:
+    return
+  from openpilot.system.ui.lib.text_draw import draw_text_ui_style
+  color = rl.Color(255, 200, 60, 255) if "대기" in text else rl.GREEN
+  draw_text_ui_style(text, rect.x + rect.width / 2, rect.y + rect.height * .32, 50, color, font=font,
+                     border_width=2.0, shadow_offset=4.0)
