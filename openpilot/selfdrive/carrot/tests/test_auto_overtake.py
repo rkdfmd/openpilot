@@ -389,7 +389,7 @@ def test_unlit_indicator_ends_the_attempt_and_is_named():
     assert ao.block_reason == reason
 
 
-def test_green_status_starts_within_a_second_after_a_solid_line():
+def test_green_status_starts_two_seconds_after_a_solid_line():
   ao = make()
   out, _, inp = run(ao, eligible(left_line_raw=11), 8.0)
   assert out.lane == "NONE" and ao.block_reason == "왼쪽차선11"
@@ -398,7 +398,7 @@ def test_green_status_starts_within_a_second_after_a_solid_line():
     out, _, inp = run(ao, inp, DT)
     assert ao.lane == "LEFT" or ao.block_reason == ""  # green until it starts
     frames += 1
-  assert frames * DT <= 0.5
+  assert 1.95 <= frames * DT <= 2.2
 
 
 def test_green_status_is_not_shown_while_the_lead_time_is_counting():
@@ -406,7 +406,7 @@ def test_green_status_is_not_shown_while_the_lead_time_is_counting():
   _, _, inp = run(ao, eligible(), 2.0)
   assert ao.block_reason.startswith("앞차확인")
   _, _, inp = run(ao, replace(inp, lead_status=False), 0.1)
-  out, _, _ = run(ao, replace(inp, lead_status=True), 4.5)  # a lost lead counts again from zero
+  out, _, _ = run(ao, replace(inp, lead_status=True), 2.8)  # a lost lead counts again from zero
   assert out.lane == "NONE" and ao.block_reason == "앞차확인1초"
 
 
@@ -425,7 +425,7 @@ def test_returns_when_the_slower_car_leaves_for_an_exit():
   assert out.lane == "NONE" and ao.return_reason == "느린차35m"
   out, _, inp = run(ao, replace(inp, right_leads=()), 3.8)  # it may only be hidden: wait 4 s
   assert out.lane == "NONE" and ao.return_reason == "옆차확인1초"
-  out, _, inp = run(ao, inp, 0.7)
+  out, _, inp = run(ao, inp, 2.4)
   assert out.lane == "RIGHT" and ao.state == CHANGE_RIGHT
 
 
@@ -433,7 +433,7 @@ def test_returns_when_the_slower_car_left_during_our_lane_change():
   ao, inp = in_left_lane(left_leads=((110.0, 3.0),))  # side radar works on this car
   out, _, inp = run(ao, inp, 5.0)
   assert out.lane == "NONE"
-  out, _, _ = run(ao, inp, 1.6)
+  out, _, _ = run(ao, inp, 3.3)
   assert out.lane == "RIGHT"
 
 
@@ -451,7 +451,7 @@ def test_empty_right_lane_means_nothing_without_side_radar_or_with_a_car_ahead()
   assert ao.state == PASSING and out.lane == "NONE"
 
 
-def test_return_starts_within_a_second_after_a_solid_right_line():
+def test_return_starts_two_seconds_after_a_solid_right_line():
   ao, inp = in_left_lane(right_line_raw=11)
   _, _, inp = run(ao, replace(inp, right_bsd=True), 1.0)
   out, _, inp = run(ao, replace(inp, right_bsd=False), 1.0)
@@ -460,6 +460,8 @@ def test_return_starts_within_a_second_after_a_solid_right_line():
   assert out.lane == "NONE"
   out, _, inp = run(ao, replace(inp, right_line_raw=10), 0.1)
   assert out.lane == "NONE" and ao.return_reason == ""  # green
+  out, _, inp = run(ao, inp, 1.7)
+  assert out.lane == "NONE"
   out, _, _ = run(ao, inp, 0.4)
   assert out.lane == "RIGHT"
 
@@ -468,7 +470,7 @@ def test_busy_right_lane_at_the_set_speed_does_not_hold_the_return():
   ao, inp = in_left_lane()
   _, _, inp = run(ao, replace(inp, right_leads=((35.0, -0.5),)), 1.0)
   # the slow car took the exit; the next one 50 m ahead drives at the original set speed, we are boosted to 110
-  out, _, _ = run(ao, replace(inp, v_ego=110 * KPH, right_leads=((50.0, -10 * KPH),)), 4.5)
+  out, _, _ = run(ao, replace(inp, v_ego=110 * KPH, right_leads=((50.0, -10 * KPH),)), 6.2)
   assert out.lane == "RIGHT"
 
 
@@ -494,7 +496,7 @@ def test_short_interruption_while_passing_still_returns(change):
   _, _, inp = run(ao, inp, 1.0)
   _, _, inp = run(ao, replace(inp, right_leads=(), **change), 1.0)  # the slower car vanishes at the same time
   assert ao.state == PASSING and ao.return_reason
-  out, _, _ = run(ao, replace(inp, active=True, brake_pressed=False, lc_state=LC_OFF, lc_dir="none"), 4.6)
+  out, _, _ = run(ao, replace(inp, active=True, brake_pressed=False, lc_state=LC_OFF, lc_dir="none"), 6.3)
   assert out.lane == "RIGHT"
 
 
@@ -523,7 +525,7 @@ def test_car_behind_on_the_left_cancels_the_indicator_before_moving():
   assert out.lane == "NONE" and ao.state == IDLE
   out, _, inp = run(ao, replace(inp, lc_state=LC_OFF, lc_dir="none", signalling=False), 10.0)
   assert out.lane == "NONE" and ao.block_reason == "왼쪽뒤차"
-  out, _, _ = run(ao, replace(inp, left_rear_d=0.0), 2.0)
+  out, _, _ = run(ao, replace(inp, left_rear_d=0.0), 3.7)
   assert out.lane == "LEFT"
 
 
@@ -567,7 +569,7 @@ def test_fast_car_from_behind_uses_the_whole_sensor_range():
   run(ao, eligible(left_rear_d=24.9), 1.0)
   out, _, inp = run(ao, eligible(left_rear_d=23.0), 10.0)
   assert out.lane == "NONE" and ao.block_reason == "왼쪽뒤차"
-  out, _, _ = run(ao, replace(inp, left_rear_d=24.9), 2.0)  # 24.9 is the "nothing there" value
+  out, _, _ = run(ao, replace(inp, left_rear_d=24.9), 3.7)  # 24.9 is the "nothing there" value
   assert out.lane == "LEFT"
 
 
