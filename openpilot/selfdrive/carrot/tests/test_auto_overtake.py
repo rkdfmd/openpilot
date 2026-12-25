@@ -233,7 +233,7 @@ def test_driver_set_speed_change_is_kept():
   assert ao.state == IDLE and speeds == []
 
 
-def test_no_automatic_return_over_solid_line_then_timeout():
+def test_no_automatic_return_over_solid_line_however_long():
   ao = make()
   inp = start_overtake(ao)
   out, inp = complete_change(ao, inp, "left")
@@ -242,8 +242,12 @@ def test_no_automatic_return_over_solid_line_then_timeout():
   out, speeds, inp = run(ao, replace(inp, right_bsd=False), 40.0)
   assert ao.state == PASSING and ao.return_reason == "오른쪽차선11"
   out, speeds, inp = run(ao, inp, 80.0)
-  assert ao.state == IDLE and out.lane == "NONE"  # stays in lane, driver decides
-  assert speeds[-1:] == [100]
+  assert speeds[-1:] == [100]  # the raised set speed ends after two minutes, the return is never forgotten
+  inp = replace(inp, v_cruise_kph=100.0)
+  out, speeds, inp = run(ao, inp, 300.0)
+  assert ao.state == PASSING and out.lane == "NONE" and speeds == [] and ao.return_reason == "오른쪽차선11"
+  out, _, _ = run(ao, replace(inp, right_line_raw=10), 2.5)
+  assert out.lane == "RIGHT"
 
 
 def test_radar_track_alongside_counts_as_passed():
@@ -640,3 +644,49 @@ def test_return_waits_until_the_passed_car_is_far_enough_behind():
   out, _, back = run(ao, replace(back, lc_state=LC_STARTING, lc_dir="right"), 0.3)
   out, _, _ = run(ao, replace(back, right_rear_d=8.0), 0.1)
   assert out.lane == "ABORT"
+
+
+def slow_left_lane(**kw):
+  """In lane 1 behind a car that is slower than the set speed as well; there is no lane to the left."""
+  ao = make()
+  _, inp = complete_change(ao, start_overtake(ao), "left")
+  inp = boost(ao, replace(inp, right_leads=((60.0, 0.0),)))
+  return ao, replace(inp, lead_status=True, lead_d=35.0, lead_v=90 * KPH, left_line_raw=21, lane=1, **kw)
+
+
+def test_slow_left_lane_never_becomes_a_wait_for_another_pass():
+  ao, inp = slow_left_lane(right_leads=((10.0, 0.0),))  # the car in the right lane stays beside us
+  for _ in range(40):
+    out, _, inp = run(ao, inp, 10.0)
+    assert ao.state == PASSING and out.lane == "NONE" and ao.return_reason == "오른쪽차량"
+
+
+def test_slow_left_lane_returns_behind_the_slower_car_when_there_is_room():
+  ao, inp = slow_left_lane(right_leads=((60.0, 0.0),))
+  out, _, inp = run(ao, inp, 4.0)
+  assert out.lane == "NONE" and ao.return_reason == "느린차60m"
+  out, _, inp = run(ao, inp, 3.5)
+  assert out.lane == "RIGHT" and ao.state == CHANGE_RIGHT
+  _, inp = complete_change(ao, inp, "right")
+  assert ao.state == IDLE
+
+
+def test_slow_left_lane_keeps_passing_while_it_gains_on_the_right_lane():
+  ao, inp = slow_left_lane(right_leads=((60.0, -3.0),))
+  out, _, inp = run(ao, inp, 30.0)
+  assert ao.state == PASSING and out.lane == "NONE" and ao.return_reason == "느린차60m"
+
+
+def test_leaving_the_motorway_ends_a_waiting_pass():
+  ao, inp = slow_left_lane(right_leads=((10.0, 0.0),))
+  _, _, inp = run(ao, replace(inp, highway=False), 9.0)
+  assert ao.state == PASSING
+  run(ao, inp, 2.0)
+  assert ao.state == IDLE and ao.ended_reason == "도로조건변경"
+
+
+def test_leftmost_lane_is_named():
+  for kw in ({"left_line_raw": 21}, {"left_line_raw": 10, "lane": 1}):
+    ao = make()
+    run(ao, eligible(**kw), 6.0)
+    assert ao.block_reason == "1차로"

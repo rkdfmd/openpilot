@@ -34,7 +34,10 @@ ONCOMING_SPEED = -8.0          # absolute m/s; negative means moving toward us
 ONCOMING_LOCKOUT_S = 120.0
 CHANGE_START_TIMEOUT_S = 8.0
 CHANGE_TOTAL_TIMEOUT_S = 15.0
-PASS_TIMEOUT_S = 120.0          # passing a slow group, then waiting for a dashed line and room on the right
+PASS_BOOST_MAX_S = 120.0        # then the set speed is restored; the return keeps waiting for its chance
+NO_GAIN_S = 5.0                 # held up in the left lane as well and not gaining on the right lane this long
+NO_GAIN_SPEED = -1.0
+HIGHWAY_LOST_S = 10.0
 # The slower car took an exit or another lane instead of falling behind. A car merely hidden between the front radar
 # and the blind-spot sensor shows up again within this time; one never seen on the right needs longer.
 RIGHT_GONE_S = 4.0
@@ -75,6 +78,7 @@ RIGHT_TRACK_JUMP_M = 15.0
 MAX_SET_SPEED_KPH = 199
 REASON_NO_SLOW_LEAD = "느린앞차없음"
 REASON_EXIT_NEAR = "분기2km이내"
+REASON_LEFTMOST = "1차로"
 ENDED_LABELS = {
   "disabled": "설정꺼짐",
   "switched off": "LFA버튼꺼짐",
@@ -93,7 +97,6 @@ ENDED_LABELS = {
   "left line not white dashed": "왼쪽차선변경됨",
   "leftmost lane": "1차로",
   "conditions changed": "도로조건변경",
-  "pass timeout, staying in lane": "120초초과",
 }
 
 
@@ -210,6 +213,8 @@ class AutoOvertake:
     self.right_track_d = None
     self.right_seen = False
     self.right_empty_since = None
+    self.no_gain_since = None
+    self.highway_time = now
     self.clear_since = None
     self.return_reason = None     # None: not passing yet, "": return starts, else what holds it
 
@@ -340,6 +345,13 @@ class AutoOvertake:
             if not _finite(d, vr) or (0.0 <= d < RIGHT_SLOW_RANGE_M and (inp.v_ego + vr) * 3.6 <= slow_kph)]
     return min(slow, default=None)
 
+  def _no_gain(self, inp):
+    """A slow car ahead in the left lane, and no slow car on the right that we are still overtaking."""
+    slow_kph = self.original_kph - self.speed_diff_kph + 2.0
+    held = (inp.lead_status and _finite(inp.lead_d, inp.lead_v) and 0.0 < inp.lead_d < max(60.0, inp.v_ego * 3.0) and
+            inp.lead_v * 3.6 <= slow_kph)
+    return held and not any(_finite(d, vr) and 0.0 <= d < RIGHT_SLOW_RANGE_M and vr < NO_GAIN_SPEED for d, vr in inp.right_leads)
+
   def _update_restore(self, inp):
     if not self.boost_active:
       return None
@@ -441,8 +453,9 @@ class AutoOvertake:
       (inp.highway, "고속도로아님"),
       (not inp.exit_near, REASON_EXIT_NEAR),
       (inp.left_line_raw > 0, "차선정보없음"),
+      (inp.left_line_raw // 10 != 2, REASON_LEFTMOST),  # yellow: the centre line or median, nothing to the left
       (inp.left_line_raw in DASHED_LINES, f"왼쪽차선{inp.left_line_raw}"),
-      (self._lane_position_ok(inp), "1차로"),
+      (self._lane_position_ok(inp), REASON_LEFTMOST),
       (_finite(inp.left_lane_prob) and inp.left_lane_prob >= LEFT_LANE_PROB_MIN, "왼쪽차로인식"),
       (inp.radar_ok, "레이더"),
       (self.side_radar_seen, "옆레이더없음"),  # without side tracks nothing would show a car in the left lane
@@ -536,6 +549,8 @@ class AutoOvertake:
         self.right_track_d = None
         self.right_seen = False
         self.right_empty_since = None
+        self.no_gain_since = None
+        self.highway_time = now
         self.clear_since = None
         self.return_reason = None
       return
@@ -587,7 +602,7 @@ class AutoOvertake:
   def _hold_return(self, inp):
     """Withdraw the return request without giving it up."""
     self._set_lane(self._withdraw(inp), inp.now)
-    self._enter(PASSING, self.pass_time)  # keep the pass timeout running
+    self._enter(PASSING, self.pass_time)  # keep the time in the left lane
     self.clear_since = self.cond_since = None
 
   def _update_passing(self, inp, driver_override):
@@ -603,7 +618,17 @@ class AutoOvertake:
       self.return_reason = "브레이크" if inp.brake_pressed else "제어일시해제"
       return None
 
+    if inp.highway:
+      self.highway_time = now
+    elif now - self.highway_time > HIGHWAY_LOST_S:
+      self._finish(inp, False, "conditions changed")
+      return None
+
     speed_cmd = None
+    if now - self.state_time > PASS_BOOST_MAX_S:
+      self.boost_allowed = False
+      if self.boost_active:
+        self.restore_pending = True
     if not self._boost_permitted(inp):
       self.boost_allowed = False
       if self.boost_active:
@@ -648,7 +673,13 @@ class AutoOvertake:
       self.passed |= gone_left <= 0
 
     emergency = inp.lead_status and _finite(inp.lead_v) and inp.lead_v < ONCOMING_SPEED
-    ready = self.passed or inp.exit_near or emergency
+    # The left lane turned out to be no faster: stop trying and go back behind the slower car once there is room.
+    if not self._no_gain(inp):
+      self.no_gain_since = None
+    elif self.no_gain_since is None:
+      self.no_gain_since = now
+    no_gain = self.no_gain_since is not None and now - self.no_gain_since >= NO_GAIN_S
+    ready = self.passed or inp.exit_near or emergency or no_gain
     # The return delay counts only a clear right side, so it is not repeated once a solid line turns dashed.
     front_clear = self._right_front_clear(inp)
     if inp.right_bsd or not front_clear:
@@ -683,6 +714,4 @@ class AutoOvertake:
     else:
       self.cond_since = None
 
-    if now - self.state_time > PASS_TIMEOUT_S:
-      self._finish(inp, False, "pass timeout, staying in lane")
-    return speed_cmd
+    return speed_cmd  # never forgotten while waiting: we are still in the passing lane

@@ -272,3 +272,13 @@ class TestDesireHelperAutoOvertake:
       assert self.helper.lane_change_state == log.LaneChangeState.off, danger_frame
       moved += bool(started)
     assert 0 < moved < 75  # both cases covered: still signalling and already moving
+
+  def test_change_is_finished_once_the_car_is_almost_across(self):
+    """Cancelled there, the car could end up in the left lane while AutoOvertake believes it is still in the old one."""
+    for closest, state in ((0.5, log.LaneChangeState.off), (0.3, log.LaneChangeState.laneChangeStarting)):
+      self.setup_method()
+      for y in (1.6, 1.6, 0.8, closest):
+        self._step(y)
+      self.carrot_man.carrotArg = "ABORT"
+      self._step(closest)
+      assert self.helper.lane_change_state == state
