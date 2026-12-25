@@ -619,7 +619,7 @@ def test_signalling_ends_when_the_view_is_lost_or_nothing_is_left_to_pass():
 
 def test_oncoming_or_switching_off_during_the_move_asks_to_go_back():
   ao, inp = moving_left()
-  out, _, inp = run(ao, replace(inp, left_leads=((60.0, -(90 + 100) * KPH),)), 0.2)
+  out, _, inp = run(ao, replace(inp, left_leads=((60.0, -(90 + 100) * KPH),)), 0.25)
   assert out.lane == "ABORT" and ao.state == CHANGE_LEFT
   run(ao, replace(inp, lc_state=LC_OFF, lc_dir="none"), 0.1)
   assert ao.ended_reason == "마주오는차"
@@ -685,7 +685,7 @@ def test_slow_left_lane_keeps_passing_while_it_gains_on_the_right_lane():
 
 def test_leaving_the_motorway_ends_a_waiting_pass():
   ao, inp = slow_left_lane(right_leads=((10.0, 0.0),))
-  _, _, inp = run(ao, replace(inp, highway=False), 9.0)
+  _, _, inp = run(ao, replace(inp, highway=False), 59.0)  # a navigation dropout, for example in a tunnel
   assert ao.state == PASSING
   run(ao, inp, 2.0)
   assert ao.state == IDLE and ao.ended_reason == "도로조건변경"
@@ -770,8 +770,11 @@ def test_left_change_cancelled_at_the_line_follows_where_the_car_ends():
     assert ao.state == IDLE
     if crosses:
       inp = replace(inp, left_line_m=3.2, right_line_m=0.3)
-    run(ao, replace(inp, left_bsd=False), 0.2)
+    _, _, inp = run(ao, replace(inp, left_bsd=False), 0.2)
     assert ao.state == (PASSING if crosses else IDLE)
+    if crosses:  # and drifts back into its own lane
+      run(ao, replace(inp, left_line_m=0.3, right_line_m=3.2), 0.6)
+      assert ao.state == IDLE and ao.ended_reason == "차로변경취소"
 
 
 def test_brake_tap_or_foreign_command_while_signalling_the_return_is_not_forgotten():
@@ -816,3 +819,84 @@ def test_unclear_lane_lines_start_nothing():
   ao = make()
   out, _, _ = run(ao, eligible(**{**CENTRE, "lines_sure": False}), 10.0)
   assert out.lane == "NONE" and ao.block_reason == "차선인식"
+
+
+def test_line_labels_jumping_back_and_forth_at_the_crossing_count_once():
+  from openpilot.selfdrive.carrot.auto_overtake_lane import LanePosition
+  for flicker in ([], [0.1], [0.1, 3.4, 0.1], [1.9]):  # left line distance on extra frames right at the crossing
+    pos, now = LanePosition(), 0.0
+    path = [1.75 - 0.06 * i for i in range(29)] + [3.4, *flicker] + [3.4 - 0.06 * i for i in range(29)]  # 1.2 m/s
+    for left in path:
+      now += DT
+      pos.update(now, left, 3.5 - left, True)
+    assert pos.shift == -1, flicker
+
+
+def test_quick_swerve_counts_as_one_lane():
+  ao, inp = passing_with_lines()
+  _, inp = cross(ao, inp, "right", seconds=0.8)
+  assert ao.position.shift == 0
+
+
+def test_opposite_carriageway_beside_the_passing_lane_is_no_oncoming_car():
+  ao, inp = passing_with_lines()
+  opposite = ((60.0, -(90 + 100) * KPH),)
+  _, _, inp = run(ao, replace(inp, left_leads=opposite), 3.0)
+  assert ao.oncoming_until == 0.0
+  out, _, _ = run(ao, replace(inp, right_leads=()), 6.0)
+  assert out.lane == "RIGHT"
+
+
+def test_radar_ghost_of_an_oncoming_car_starts_and_blocks_nothing():
+  ao, inp = passing_with_lines()
+  ghost = replace(inp, lead_status=True, lead_d=50.0, lead_v=-20.0, right_leads=())
+  out, _, inp = run(ao, ghost, 2 * DT)
+  assert out.lane == "NONE" and ao.oncoming_until == 0.0
+  out, _, _ = run(ao, ghost, 0.5)
+  assert out.lane == "RIGHT_NOW"  # a real one stays in view
+  ao = make()
+  _, _, inp = run(ao, eligible(left_leads=((60.0, -(90 + 100) * KPH),)), 2 * DT)
+  out, _, _ = run(ao, replace(inp, left_leads=()), 7.0)
+  assert out.lane == "LEFT"
+
+
+def test_next_slower_car_close_ahead_on_the_right_is_passed_as_well():
+  ao, inp = passing_with_lines()
+  # The passed car dropped back, the next one is 70 m ahead at 75 km/h: we would brake behind it within seconds.
+  out, _, inp = run(ao, replace(inp, right_leads=((70.0, -15 * KPH),)), 10.0)
+  assert ao.passed and out.lane == "NONE" and ao.return_reason == "느린차70m"
+  out, _, inp = run(ao, replace(inp, exit_near=True), 4.0)
+  assert out.lane == "RIGHT"  # our exit comes first
+
+
+@pytest.mark.parametrize("moving", [False, True])
+def test_car_catching_up_on_the_right_holds_or_cancels_the_return(moving):
+  ao, inp = passing_with_lines()
+  _, _, inp = run(ao, replace(inp, right_rear_d=24.9), 0.1)
+  _, _, inp = run(ao, replace(inp, right_leads=()), 5.0 if not moving else 6.0)
+  if moving:
+    _, _, inp = run(ao, replace(inp, lc_state=LC_STARTING, lc_dir="right"), 0.5)
+  for i in range(8):  # 8 m/s faster than us
+    out, _, inp = run(ao, replace(inp, right_rear_d=round(24.4 - 0.4 * i, 1)), DT)
+  assert out.lane in WITHDRAWN
+  if not moving:
+    assert ao.state == PASSING and ao.return_reason == "오른쪽뒤차"
+
+
+def test_passed_car_falling_back_does_not_hold_the_return():
+  ao, inp = passing_with_lines()
+  _, _, inp = run(ao, replace(inp, right_rear_d=24.9), 0.1)
+  inp = replace(inp, right_leads=())
+  for i in range(200):
+    out, _, inp = run(ao, replace(inp, right_rear_d=round(min(24.9, 8.0 + 0.15 * i), 1)), DT)
+  assert out.lane == "RIGHT"
+
+
+def test_no_pull_out_far_below_the_set_speed():
+  """Traffic on the left would arrive too fast for a rear radar that sees 25 m."""
+  for v, lane in ((62, "NONE"), (75, "LEFT")):
+    ao = make()
+    out, _, inp = run(ao, eligible(v_cruise_kph=110.0, v_ego=v * KPH, lead_v=(v - 2) * KPH), 5.2)
+    assert out.lane == lane and (lane == "LEFT" or ao.block_reason == "속도차큼")
+  out, _, _ = run(ao, replace(inp, v_ego=62 * KPH, lead_v=60 * KPH, lc_state=LC_PRE, lc_dir="left"), 0.1)
+  assert out.lane in WITHDRAWN and ao.state == IDLE  # the lead brakes hard while the indicator is flashing

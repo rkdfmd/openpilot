@@ -17,6 +17,7 @@ original set speed. Anything unclear ends the attempt without a new lane
 request; the driver keeps the car.
 """
 import math
+from collections import deque
 from dataclasses import dataclass, field
 
 from openpilot.selfdrive.carrot.auto_overtake_lane import LanePosition
@@ -32,14 +33,20 @@ LC_STARTING = "laneChangeStarting"
 LC_FINISHING = "laneChangeFinishing"
 
 MIN_SPEED_KPH = 60.0
+# The rear radar shows 25 m. A left-lane car at about our set speed must still be able to brake for us when it was just
+# out of sight as we crossed the line: 40 km/h faster needs 2.5 m/s2, 70 km/h faster would need 8.
+MAX_SPEED_GAP_KPH = 40.0
 ONCOMING_SPEED = -8.0          # absolute m/s; negative means moving toward us
 ONCOMING_LOCKOUT_S = 120.0
+ONCOMING_CONFIRM_S = 0.15       # a real one stays in view for more than a second; a radar ghost lasts a frame or two
+EMERGENCY_CONFIRM_S = 0.3       # the return for an oncoming car skips the indicator and most checks
 CHANGE_START_TIMEOUT_S = 8.0
 CHANGE_TOTAL_TIMEOUT_S = 15.0
 PASS_BOOST_MAX_S = 120.0        # then the set speed is restored; the return keeps waiting for its chance
 NO_GAIN_S = 5.0                 # held up in the left lane as well and not gaining on the right lane this long
 NO_GAIN_SPEED = -1.0
-HIGHWAY_LOST_S = 10.0
+HIGHWAY_LOST_S = 60.0           # navigation dropouts; the return itself needs no motorway
+NEXT_CAR_S = 12.0               # the next slower car on the right would hold us up again this soon after the return
 # The slower car took an exit or another lane instead of falling behind. A car merely hidden between the front radar
 # and the blind-spot sensor shows up again within this time; one never seen on the right needs longer.
 RIGHT_GONE_S = 4.0
@@ -70,6 +77,12 @@ REAR_WORKS_M = 20.0
 RIGHT_REAR_START_M = 15.0
 RIGHT_REAR_HOLD_M = 12.0
 RIGHT_REAR_ABORT_M = 10.0
+# A car catching up on the right is not the one we passed: wait for it, as far back as the sensor reports.
+RIGHT_REAR_TREND_S = 0.5
+RIGHT_REAR_TREND_MIN_S = 0.25
+RIGHT_REAR_JUMP_M = 3.0         # another car became the nearest one
+RIGHT_REAR_CLOSING = 1.5        # m/s
+RIGHT_REAR_CLOSING_S = 4.0      # time a return needs from the first movement
 ALONGSIDE_M = 5.0
 LEAD_LOST_S = 0.5
 ABORT_HOLD_S = 0.5              # long enough for modeld to read it
@@ -167,6 +180,7 @@ class AutoOvertake:
     self.left_blocked_time = -math.inf
     self.left_rear_max = 0.0      # longest rear distance shown so far; far enough proves that the value works
     self.right_rear_max = 0.0
+    self.right_rear_track = deque()  # (time, distance) of the nearest car behind on the right
     self.abort_until = 0.0        # a withdrawn request reads "ABORT" until then
     self.left_rear_since = None   # a car has been reported behind on the left since then
     self.speed_diff_kph = 5.0
@@ -176,6 +190,8 @@ class AutoOvertake:
     self.enforcement_mode = 0     # 0: no start in zones, 1: no boost in zones, 2: boost allowed
     self.cooldown_until = 0.0
     self.oncoming_until = 0.0
+    self.oncoming_since = None
+    self.emergency_since = None
     self.last_cmd_time = -math.inf
     self.last_event = ""
     self.ended_until = 0.0        # an ended pass is still explained on screen until then
@@ -235,6 +251,7 @@ class AutoOvertake:
     self.finishing_since = None
     self.lane_confirmed = False
     self.lane_assumed = False
+    self.adopted = False          # a cancelled change went across the line after all
     self.pass_start = now
     self.clear_since = None
     self.return_reason = None     # None: not passing yet, "": return starts, else what holds it
@@ -276,6 +293,7 @@ class AutoOvertake:
     self.away_since = None
     self.lane_confirmed = False
     self.lane_assumed = False
+    self.adopted = False          # a cancelled change went across the line after all
     self.pass_start = now
 
   def _set_lane(self, lane, now):
@@ -302,9 +320,13 @@ class AutoOvertake:
     print(f"AutoOvertake: {'done' if success else 'abort'} ({reason})")
 
   def _oncoming(self, inp):
-    for d, vr in inp.left_leads:
-      if _finite(d, vr) and d > 0 and inp.v_ego + vr < ONCOMING_SPEED:
-        return True
+    return self.oncoming_since is not None and inp.now - self.oncoming_since >= ONCOMING_CONFIRM_S
+
+  def _oncoming_view(self, inp):
+    if self.state == IDLE or (self.state == CHANGE_LEFT and self.position.shift == 0):
+      for d, vr in inp.left_leads:
+        if _finite(d, vr) and d > 0 and inp.v_ego + vr < ONCOMING_SPEED:
+          return True
     return bool(inp.lead_status and _finite(inp.lead_d, inp.lead_v) and inp.lead_d > 0 and inp.lead_v < ONCOMING_SPEED)
 
   @staticmethod
@@ -327,6 +349,10 @@ class AutoOvertake:
     held_below = inp.v_ego * 3.6 <= inp.v_cruise_kph - self.speed_diff_kph
     lead_slow = inp.lead_v * 3.6 <= inp.v_cruise_kph - self.speed_diff_kph + 2.0
     return near and held_below and lead_slow
+
+  @staticmethod
+  def _too_slow(inp):
+    return inp.v_ego * 3.6 < inp.v_cruise_kph - MAX_SPEED_GAP_KPH
 
   def _left_front_block(self, inp):
     """Why the left lane is no place to pass, or "": it must be empty ahead, and a slow car further on also counts."""
@@ -351,6 +377,26 @@ class AutoOvertake:
     return any(_finite(d, vr) and d >= 0 and
                (d < ALONGSIDE_M or (d < MOVING_GAP_MIN_M and vr < 1.5) or (vr < 0 and d - 10.0 < -vr * MOVING_TTC_S))
                for d, vr in leads)
+
+  def _update_right_rear(self, inp):
+    track, d = self.right_rear_track, inp.right_rear_d
+    if self.right_rear_max < REAR_WORKS_M or not _finite(d) or not 0.0 < d < LEFT_REAR_RANGE_M:
+      track.clear()
+      return
+    if track and abs(d - track[-1][1]) > RIGHT_REAR_JUMP_M:
+      track.clear()
+    track.append((inp.now, d))
+    while inp.now - track[0][0] > RIGHT_REAR_TREND_S:
+      track.popleft()
+
+  def _right_rear_closing(self):
+    """The nearest car behind on the right would be beside us before a return is over."""
+    track = self.right_rear_track
+    span = track[-1][0] - track[0][0] if track else 0.0
+    if span < RIGHT_REAR_TREND_MIN_S:
+      return False
+    speed = (track[0][1] - track[-1][1]) / span
+    return speed > RIGHT_REAR_CLOSING and track[-1][1] - speed * RIGHT_REAR_CLOSING_S < ALONGSIDE_M
 
   def _right_rear_car(self, inp, limit):
     return self.right_rear_max >= REAR_WORKS_M and _finite(inp.right_rear_d) and 0.0 < inp.right_rear_d < limit
@@ -386,6 +432,13 @@ class AutoOvertake:
     slow = [d if _finite(d, vr) else 0.0 for d, vr in inp.right_leads
             if not _finite(d, vr) or (0.0 <= d < RIGHT_SLOW_RANGE_M and (inp.v_ego + vr) * 3.6 <= slow_kph)]
     return min(slow, default=None)
+
+  def _held_up_soon(self, inp):
+    """A slower car on the right that we would reach (2 s behind it) within NEXT_CAR_S at our set speed."""
+    speed = self.reference_kph / 3.6
+    slow = speed - (self.speed_diff_kph - 2.0) / 3.6
+    return any(_finite(d, vr) and 0.0 <= d < RIGHT_SLOW_RANGE_M and inp.v_ego + vr <= slow and
+               d - 2.0 * inp.v_ego < (speed - inp.v_ego - vr) * NEXT_CAR_S for d, vr in inp.right_leads)
 
   def _no_gain(self, inp):
     """A slow car ahead in the left lane, and no slow car on the right that we are still overtaking."""
@@ -449,6 +502,7 @@ class AutoOvertake:
       self.left_rear_max = max(self.left_rear_max, inp.left_rear_d)
     if _finite(inp.right_rear_d):
       self.right_rear_max = max(self.right_rear_max, inp.right_rear_d)
+    self._update_right_rear(inp)
     if self.lane == "ABORT" and (now >= self.abort_until or not inp.slot_owned) and self.state in (IDLE, PASSING):
       self._set_lane("NONE", now)
     if not self._left_rear_car(inp):
@@ -457,6 +511,12 @@ class AutoOvertake:
       self.left_rear_since = now
     if self._left_blocked(inp):
       self.left_blocked_time = now
+    # Already in the left lane, the next one to the left may be the opposite carriageway: that is no reason to stop
+    # the pass or to block the next one. An oncoming car in our own lane still is, see _update_passing.
+    if not self._oncoming_view(inp):
+      self.oncoming_since = None
+    elif self.oncoming_since is None:
+      self.oncoming_since = now
     if self._oncoming(inp):
       if now >= self.oncoming_until:
         print("AutoOvertake: oncoming traffic on the left, lockout")
@@ -467,6 +527,7 @@ class AutoOvertake:
     if self.state == IDLE and now < self.adopt_until and self.position.shift < 0 and inp.lc_state in (LC_OFF, LC_PRE):
       self.adopt_until = self.ended_until = 0.0
       self._enter_passing(now)  # the cancelled change still ended in the passing lane: return from there
+      self.adopted = True
 
     driver_override = (not inp.active) or inp.brake_pressed
     if self.state != IDLE and not self.enabled:
@@ -498,6 +559,7 @@ class AutoOvertake:
       (inp.active, "제어꺼짐"),
       (_finite(inp.v_ego, inp.v_cruise_kph) and inp.v_ego * 3.6 >= MIN_SPEED_KPH and
        inp.v_cruise_kph >= MIN_SPEED_KPH, "60km/h미만"),
+      (not self._too_slow(inp), "속도차큼"),
       (inp.highway, "고속도로아님"),
       (not inp.exit_near, REASON_EXIT_NEAR),
       (inp.left_line_raw > 0, "차선정보없음"),
@@ -557,7 +619,8 @@ class AutoOvertake:
       if self.state == IDLE:
         return
       if (self._danger_ahead(inp.right_near if returning else inp.left_near) or inp.brake_pressed or
-          (returning and self._right_rear_car(inp, RIGHT_REAR_ABORT_M))):
+          (returning and (self._right_rear_car(inp, RIGHT_REAR_ABORT_M) or
+                         (self.lane != "RIGHT_NOW" and self._right_rear_closing())))):
         self.aborting = True
       if not returning and self._oncoming(inp):
         self.aborting = self.oncoming_abort = True
@@ -636,7 +699,8 @@ class AutoOvertake:
     # Not started yet: the request may still wait for DesireHelper admission or its indicator lead time.
     # Traffic can change meanwhile: withdraw without a penalty and decide again from the start.
     if returning and (not inp.radar_ok or inp.right_bsd or inp.right_line_raw not in DASHED_LINES or not self._right_front_clear(inp) or
-                      (self.lane != "RIGHT_NOW" and (not inp.bsd_ok or self._right_rear_car(inp, RIGHT_REAR_HOLD_M)))):
+                      (self.lane != "RIGHT_NOW" and (not inp.bsd_ok or self._right_rear_closing() or
+                                                     self._right_rear_car(inp, RIGHT_REAR_HOLD_M)))):
       self._hold_return(inp)
       return
     if self._slow_lead(inp):
@@ -644,7 +708,7 @@ class AutoOvertake:
     elif self.lead_lost_since is None:
       self.lead_lost_since = now
     lead_gone = self.lead_lost_since is not None and now - self.lead_lost_since >= LEAD_LOST_S
-    if not returning and (self._left_blocked(inp) or lead_gone):  # nothing left to pass: stay in the lane as well
+    if not returning and (self._left_blocked(inp) or lead_gone or self._too_slow(inp)):  # nothing left to pass: stay in the lane as well
       lane = self._withdraw(inp)
       self._reset_maneuver(now)
       self.lane = lane
@@ -699,7 +763,8 @@ class AutoOvertake:
         self.adopt_until = now + LANE_ADOPT_S
         self._finish(inp, True, "returned")  # the return was cancelled too late to stay
       else:
-        self._finish(inp, False, "driver lane change")  # steered over by hand
+        drifted_back = self.adopted and self.position.shift == 0 and now - self.pass_start < LANE_ADOPT_S
+        self._finish(inp, False, "lane change cancelled" if drifted_back else "driver lane change")  # or steered by hand
       return False
     return True
 
@@ -794,14 +859,20 @@ class AutoOvertake:
       gone_left = round(gone_left - (now - self.right_empty_since), 3)
       self.passed |= gone_left <= 0
 
-    emergency = inp.lead_status and _finite(inp.lead_v) and inp.lead_v < ONCOMING_SPEED
+    if not (inp.lead_status and _finite(inp.lead_v) and inp.lead_v < ONCOMING_SPEED):
+      self.emergency_since = None
+    elif self.emergency_since is None:
+      self.emergency_since = now
+    emergency = self.emergency_since is not None and now - self.emergency_since >= EMERGENCY_CONFIRM_S
     # The left lane turned out to be no faster: stop trying and go back behind the slower car once there is room.
     if not self._no_gain(inp):
       self.no_gain_since = None
     elif self.no_gain_since is None:
       self.no_gain_since = now
     no_gain = self.no_gain_since is not None and now - self.no_gain_since >= NO_GAIN_S
-    ready = self.passed or inp.exit_near or emergency or no_gain
+    # Returning just to be held up by the next slower car means two more lane changes: pass it as well.
+    next_car = slow_d is not None and self._held_up_soon(inp)
+    ready = (self.passed and not next_car) or inp.exit_near or emergency or no_gain
     # The return delay counts only a clear right side, so it is not repeated once a solid line turns dashed.
     front_clear = self._right_front_clear(inp)
     if inp.right_bsd or not front_clear:
@@ -817,7 +888,7 @@ class AutoOvertake:
       (ready or slow_d is None, f"느린차{slow_d or 0:.0f}m"),
       (inp.bsd_ok or emergency, "BSD정보없음"),
       (not inp.right_bsd, "오른쪽BSD"),
-      (emergency or not self._right_rear_car(inp, RIGHT_REAR_START_M), "오른쪽뒤차"),
+      (emergency or not (self._right_rear_car(inp, RIGHT_REAR_START_M) or self._right_rear_closing()), "오른쪽뒤차"),
       (front_clear, "오른쪽차량"),
       (inp.lines_sure or inp.left_line_m is None or emergency, "차선인식"),
       (inp.right_line_raw in DASHED_LINES, f"오른쪽차선{inp.right_line_raw}"),  # never cross solid, yellow or unknown
