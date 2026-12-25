@@ -86,6 +86,18 @@ class AutoOvertakeServMixin:
       atc_executing or
       (self.xTurnInfo in (1, 2, 3, 4, 6, 7, 8) and -50 < self.xDistToTurn < OVERTAKE_EXIT_GUARD_M))
     self._update_auto_overtake(sm, CS, now, self._overtake_highway(sm, CS, now, highway), enforcement, exit_near)
+    self._show_lane_mode(CS, now)
+
+  def _show_lane_mode(self, CS, now):
+    """Show for a moment that the 3 s LFA hold (or the web setting) switched lane mode."""
+    if CS is None:
+      return
+    lane_mode = getattr(CS, "useLaneLineSpeed", 0.0) > 0
+    previous, self.lane_mode_seen = getattr(self, "lane_mode_seen", None), lane_mode
+    if previous is not None and previous != lane_mode:
+      self.lane_mode_time = now
+    if now - getattr(self, "lane_mode_time", -1e9) < SWITCH_SHOW_S:
+      self.debugText += f" 차선모드:{'레인모드' if lane_mode else '레인리스'}"
 
   def _update_auto_overtake(self, sm, CS, now, highway, enforcement, exit_near):
     if not hasattr(self, "auto_overtake"):

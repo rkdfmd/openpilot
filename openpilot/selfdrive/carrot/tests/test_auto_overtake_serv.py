@@ -1,4 +1,5 @@
 """CarrotServ glue of the lfa2 AutoOvertake feature, run against real cereal messages."""
+from types import SimpleNamespace
 from openpilot.cereal import log
 from openpilot.selfdrive.carrot.auto_overtake import AutoOvertake
 from openpilot.selfdrive.carrot.auto_overtake_serv import AutoOvertakeServMixin
@@ -363,3 +364,18 @@ def test_left_lane_car_is_still_seen_while_the_path_bends_into_its_lane():
   serv = Serv()
   serv._init_auto_overtake()
   assert (22.0, -5.0) in [(d, round(v, 3)) for d, v in serv._overtake_input(sm, cs, 100.0, True, False, False).left_leads]
+
+
+def test_lane_mode_switch_is_shown_for_a_moment():
+  serv, cs = Serv(), SimpleNamespace(useLaneLineSpeed=40.0)
+
+  def text(now):
+    serv.debugText = ""
+    serv._show_lane_mode(cs, now)
+    return serv.debugText
+
+  assert text(100.0) == ""  # the start value is not a switch
+  cs.useLaneLineSpeed = 0.0
+  assert text(101.0) == " 차선모드:레인리스" and text(104.9) == " 차선모드:레인리스" and text(105.1) == ""
+  cs.useLaneLineSpeed = 40.0
+  assert text(106.0) == " 차선모드:레인모드"

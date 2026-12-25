@@ -93,7 +93,7 @@ Regular cruise can remain engaged when you turn off Carrot Cruise. In mode 0, th
 
 Mode `1` does not immediately command a fixed deceleration. It enables an internal paddle-deceleration waiting state; subsequent stop, lead, and cruise states determine Ready and reactivation behavior. Treat it as experimental because the current code still marks this flow for further work.
 
-A **long LFA press** temporarily toggles the speed condition used by lane mode, independently of `LfaButtonMode`. While `AutoOvertake` or `VehicleNaviAtcOvertake` is on, it switches [auto overtake](lane-change.md) on and off instead; change the lane-mode speed with the `UseLaneLineSpeed` setting.
+A **long LFA press** temporarily toggles the speed condition used by lane mode, independently of `LfaButtonMode`. While `AutoOvertake` or `VehicleNaviAtcOvertake` is on, the hold time decides: released before 3 s it switches [auto overtake](lane-change.md) on and off, and at 3 s it toggles lane mode and laneless without waiting for the release. `레인모드` (lane mode) or `레인리스` (laneless) is then shown for 4 s on comma 3/3X. Lane mode applies from the `UseLaneLineSpeed` speed, or at almost any speed when that value is 0. The next start returns to the `UseLaneLineSpeed` setting.
 
 ### `PaddleMode`
 
@@ -115,7 +115,7 @@ Vehicles that do not report paddle events will not respond. Left and right paddl
 |---|---|
 | RES/+ or SET/- | Move repeatedly to the next or previous 10 km/h grid point |
 | Following-gap | Cycle `MyDrivingMode`: eco → safe → normal → high speed |
-| LFA | Temporarily toggle lane-mode speed application, or auto overtake when its setting is on |
+| LFA | Temporarily toggle lane-mode speed application, with the auto overtake setting on: under 3 s auto overtake, 3 s lane mode/laneless |
 | Cancel | Cancel cruise and disengage lateral control |
 
 <a id="speed-units"></a>

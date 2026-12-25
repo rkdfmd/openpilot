@@ -4,7 +4,7 @@ import numpy as np
 
 from openpilot.cereal import car
 from openpilot.common.constants import CV
-from openpilot.selfdrive.carrot.auto_overtake_button import toggle_auto_overtake
+from openpilot.selfdrive.carrot.auto_overtake_button import LfaHoldMixin, toggle_auto_overtake
 from openpilot.selfdrive.carrot.lead_entry import LeadEntryPreview, fresh as entry_fresh, preview_vehicle
 from openpilot.selfdrive.carrot.carrot_man_input import get_carrot_man
 from openpilot.selfdrive.carrot.cruise_gap import cruise_gap_levels, next_gap_personality, supported_gap_levels
@@ -162,7 +162,7 @@ from openpilot.common.params import Params
 #from openpilot.selfdrive.selfdrived.events import Events
 #EventName = log.OnroadEvent.EventName
 
-class VCruiseCarrot:
+class VCruiseCarrot(LfaHoldMixin):
   # Class defaults keep VCruiseCarrot.__new__ test helpers working; update_v_cruise sets them per instance.
   _road_limit_live = False
   _speed_up_limit = 0
@@ -682,7 +682,9 @@ class VCruiseCarrot:
         self.assistant_speed.publish('unverified', 'gap_write_failed')
     if voice_speed and voice_speed['action'] == 'speed_up':
       remote = 'accelCruise'  # Same RES/+ handling, without driver-attention input.
+    lfa_held = self.button_cnt if getattr(self, "button_prev", None) == ButtonType.lfaButton and not remote else 0  # lfa2
     button_kph, button_type, long_pressed = self._prepare_buttons(CS, v_cruise_kph, remote)
+    button_type = self._lfa_hold(CS, ButtonType.lfaButton, lfa_held, button_type)  # lfa2 AutoOvertake / lane mode
     remote_enable = remote in ('accelCruise', 'decelCruise', 'accelCruiseLong', 'decelCruiseLong') and not CC.enabled
     # SET during soft hold retains its existing cancel behavior.
     if remote == 'decelCruise' and self._soft_hold_active > 0:
@@ -836,8 +838,7 @@ class VCruiseCarrot:
       elif button_type == ButtonType.lfaButton and toggle_auto_overtake(self.params):  # lfa2 AutoOvertake
         pass
       elif button_type == ButtonType.lfaButton:
-        useLaneLineSpeed = max(1, self.useLaneLineSpeed)
-        self.useLaneLineSpeedApply = useLaneLineSpeed if self.useLaneLineSpeedApply == 0 else 0
+        self._toggle_lane_mode()
 
       elif button_type == ButtonType.cancel:
         self._cruise_cancel_state = True

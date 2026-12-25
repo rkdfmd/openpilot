@@ -437,18 +437,59 @@ def test_parallax_lfa_toggle_around_speed_adjustments(mode):
     assert helper._activate_cruise == 0
 
 
-@pytest.mark.parametrize('setting', ['AutoOvertake', 'VehicleNaviAtcOvertake'])
-def test_lfa_long_press_switches_auto_overtake_once_and_nothing_else(setting):
+def hold_lfa(helper, CS, CC, frames, check=lambda: None):
+  """Press, hold for `frames` carState frames (100 Hz) and release."""
+  for pressed in [True] + [None] * frames + [False]:
+    CS.buttonEvents = [] if pressed is None else [{'type': 'lfaButton', 'pressed': pressed}]
+    assert helper._update_cruise_buttons(CS, CC, 80) == 80
+    if pressed is not False:
+      check()
+
+
+def make_overtake_helper(setting='AutoOvertake'):
   helper, CS, CC = make_remote_helper(None, enabled=True)
   values = {setting: True}
   helper.params = SimpleNamespace(get_bool=lambda name: values.get(name, False),
                                   put_bool_nonblocking=lambda name, value: values.__setitem__(name, value))
-  for expected in (True, False):
-    for pressed in [True] + [None] * 200 + [False]:
-      CS.buttonEvents = [] if pressed is None else [{'type': 'lfaButton', 'pressed': pressed}]
-      assert helper._update_cruise_buttons(CS, CC, 80) == 80
+  return helper, CS, CC, values
+
+
+@pytest.mark.parametrize('setting', ['AutoOvertake', 'VehicleNaviAtcOvertake'])
+def test_lfa_long_press_switches_auto_overtake_once_and_nothing_else(setting):
+  helper, CS, CC, values = make_overtake_helper(setting)
+  for frames, expected in ((85, True), (200, False), (297, True)):
+    before = values.get('AutoOvertakeActive', False)
+
+    def unchanged(before=before):
+      assert values.get('AutoOvertakeActive', False) is before  # decided on release: it may become a 3 s hold
+    hold_lfa(helper, CS, CC, frames, unchanged)
     assert values['AutoOvertakeActive'] is expected
     assert helper.useLaneLineSpeedApply == 0 and not helper._lat_enabled and not helper.carrot_cruise_active
+
+
+def test_lfa_three_second_hold_toggles_lane_mode_once_and_leaves_auto_overtake():
+  helper, CS, CC, values = make_overtake_helper()
+  for frames, expected in ((299, 50), (320, 0), (1500, 50)):
+    hold_lfa(helper, CS, CC, frames)
+    assert helper.useLaneLineSpeedApply == expected
+    assert 'AutoOvertakeActive' not in values
+    assert not helper._lat_enabled and not helper.carrot_cruise_active
+
+
+def test_lfa_short_press_and_other_long_presses_are_unchanged_with_auto_overtake():
+  helper, CS, CC, values = make_overtake_helper()
+  hold_lfa(helper, CS, CC, 20)
+  assert helper._lat_enabled and helper.useLaneLineSpeedApply == 0 and 'AutoOvertakeActive' not in values
+  for pressed in [True] + [None] * 400 + [False]:
+    CS.buttonEvents = [] if pressed is None else [{'type': 'cancel', 'pressed': pressed}]
+    helper._update_cruise_buttons(CS, CC, 80)
+  assert helper.useLaneLineSpeedApply == 0 and 'AutoOvertakeActive' not in values
+
+
+def test_lfa_long_hold_without_auto_overtake_toggles_lane_mode_once():
+  helper, CS, CC = make_remote_helper(None, enabled=True)
+  hold_lfa(helper, CS, CC, 400)
+  assert helper.useLaneLineSpeedApply == 50
 
 
 @pytest.mark.parametrize('mode', [1, 2])
