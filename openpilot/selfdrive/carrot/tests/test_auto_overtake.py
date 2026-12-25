@@ -340,7 +340,7 @@ def test_held_request_is_released_while_the_change_is_still_finishing():
   assert out.lane == "NONE" and ao.state == PASSING
 
 
-def test_return_cancelled_by_blind_spot_stays_left_and_restores():
+def test_return_cancelled_by_blind_spot_waits_and_tries_again():
   ao = make()
   inp = start_overtake(ao)
   out, inp = complete_change(ao, inp, "left")
@@ -351,9 +351,15 @@ def test_return_cancelled_by_blind_spot_stays_left_and_restores():
   out, _, inp = run(ao, replace(inp, lc_state=LC_STARTING, lc_dir="right"), 0.5)
   # DesireHelper cancels the return when the right blind spot lights before the crossing.
   out, speeds, inp = run(ao, replace(inp, lc_state=LC_OFF, lc_dir="none", right_bsd=True), 1.5)
-  assert ao.state == IDLE and out.lane == "NONE" and speeds == [100]
-  out, _, inp = run(ao, replace(inp, right_bsd=False), 20.0)
-  assert out.lane == "NONE"  # no automatic retry: the driver moves back
+  assert ao.state == PASSING and out.lane == "NONE" and speeds == []
+  out, _, inp = run(ao, replace(inp, right_bsd=False), 8.0)
+  assert out.lane == "NONE" and ao.return_reason.startswith("재시도")
+  out, _, inp = run(ao, inp, 3.0)
+  assert out.lane == "RIGHT"
+  # The driver steers against the return: the pass ends.
+  out, _, inp = run(ao, replace(inp, lc_state=LC_STARTING, lc_dir="right"), 0.5)
+  out, speeds, inp = run(ao, replace(inp, lc_state=LC_OFF, lc_dir="none", steering_pressed=True), 1.5)
+  assert ao.state == IDLE and speeds == [100]
 
 
 def test_left_request_is_withdrawn_while_signalling_when_a_car_appears():
@@ -690,3 +696,123 @@ def test_leftmost_lane_is_named():
     ao = make()
     run(ao, eligible(**kw), 6.0)
     assert ao.block_reason == "1차로"
+
+
+CENTRE = {"left_line_m": 1.75, "right_line_m": 1.75, "lines_sure": True}
+
+
+def cross(ao, inp, direction, seconds=1.0):
+  """Drive from one lane centre to the next; the model relabels the lines when the car centre crosses."""
+  steps = int(seconds / DT)
+  for i in range(1, steps + 1):
+    near = 1.75 - 3.5 * i / steps
+    near, far = (near, 3.5 - near) if near >= 0 else (near + 3.5, -near)
+    left, right = (near, far) if direction == "left" else (far, near)
+    out, _, inp = run(ao, replace(inp, left_line_m=left, right_line_m=right), DT)
+  return out, inp
+
+
+def passing_with_lines(right_leads=((10.0, 0.0),)):
+  ao = make(boost=0)
+  out, _, inp = run(ao, eligible(**CENTRE), 5.2)
+  assert out.lane == "LEFT"
+  _, _, inp = run(ao, replace(inp, lc_state=LC_PRE, lc_dir="left"), 2.0)
+  _, inp = cross(ao, replace(inp, lc_state=LC_STARTING), "left")
+  _, _, inp = run(ao, replace(inp, lc_state=LC_FINISHING, lead_status=False, right_leads=right_leads), 1.0)
+  assert ao.state == PASSING and ao.position.shift == -1
+  return ao, replace(inp, lc_state=LC_OFF, lc_dir="none")
+
+
+def test_change_that_never_left_the_lane_is_not_a_pass():
+  """A return from the home lane would move one lane too far to the right."""
+  ao = make(boost=0)
+  _, _, inp = run(ao, eligible(**CENTRE), 5.2)
+  _, _, inp = run(ao, replace(inp, lc_state=LC_STARTING, lc_dir="left"), 0.6)
+  _, _, inp = run(ao, replace(inp, lc_state=LC_FINISHING), 1.0)
+  assert ao.state == PASSING
+  out, _, _ = run(ao, replace(inp, lc_state=LC_OFF, lc_dir="none"), 2.5)
+  assert ao.state == IDLE and out.lane != "RIGHT" and ao.ended_reason == "차로변경취소"
+
+
+def test_return_that_never_left_the_lane_is_repeated():
+  ao, inp = passing_with_lines()
+  out, _, inp = run(ao, replace(inp, right_leads=(), lane=1), 6.0)
+  assert out.lane == "RIGHT"
+  _, _, inp = run(ao, replace(inp, lc_state=LC_STARTING, lc_dir="right"), 0.6)
+  _, _, inp = run(ao, replace(inp, lc_state=LC_FINISHING), 1.0)
+  out, _, inp = run(ao, replace(inp, lc_state=LC_OFF, lc_dir="none"), 1.0)
+  assert ao.state == PASSING and out.lane != "RIGHT"
+  out, _, inp = run(ao, inp, 12.0)
+  assert out.lane == "RIGHT"
+  _, inp = cross(ao, replace(inp, lc_state=LC_STARTING, lc_dir="right"), "right")
+  run(ao, replace(inp, lc_state=LC_FINISHING), 0.1)
+  assert ao.state == IDLE and ao.last_event == "returned"
+
+
+@pytest.mark.parametrize("signalling", [False, True])
+def test_steering_back_by_hand_ends_the_pass_without_another_change(signalling):
+  ao, inp = passing_with_lines()
+  if signalling:
+    out, _, inp = run(ao, replace(inp, right_leads=()), 6.0)
+    assert out.lane == "RIGHT"
+    inp = replace(inp, lc_state=LC_PRE, lc_dir="right")
+  _, inp = cross(ao, inp, "right")
+  out, _, inp = run(ao, replace(inp, right_leads=()), 0.6)
+  assert ao.state == IDLE and out.lane in WITHDRAWN and ao.ended_reason == "운전자차로변경"
+
+
+def test_left_change_cancelled_at_the_line_follows_where_the_car_ends():
+  for crosses in (True, False):
+    ao = make(boost=0)
+    _, _, inp = run(ao, eligible(**CENTRE), 5.2)
+    _, _, inp = run(ao, replace(inp, lc_state=LC_STARTING, lc_dir="left", left_line_m=0.3, right_line_m=3.2), 1.0)
+    _, _, inp = run(ao, replace(inp, lc_state=LC_OFF, lc_dir="none", left_bsd=True), 0.2)
+    assert ao.state == IDLE
+    if crosses:
+      inp = replace(inp, left_line_m=3.2, right_line_m=0.3)
+    run(ao, replace(inp, left_bsd=False), 0.2)
+    assert ao.state == (PASSING if crosses else IDLE)
+
+
+def test_brake_tap_or_foreign_command_while_signalling_the_return_is_not_forgotten():
+  for change in ({"brake_pressed": True, "active": False}, {"slot_owned": False, "slot_quiet": False}):
+    ao, inp = passing_with_lines()
+    out, _, inp = run(ao, replace(inp, right_leads=()), 6.0)
+    assert out.lane == "RIGHT"
+    out, _, _ = run(ao, replace(inp, lc_state=LC_PRE, lc_dir="right", **change), 0.3)
+    assert ao.state == PASSING and out.lane in WITHDRAWN
+    out, _, _ = run(ao, replace(inp, now=inp.now + 0.3), 6.0)
+    assert out.lane == "RIGHT"
+
+
+def test_change_starting_in_the_moment_of_the_withdrawal_is_cancelled_and_followed():
+  ao = make(boost=0)
+  _, _, inp = run(ao, eligible(), 5.2)
+  _, _, inp = run(ao, replace(inp, lc_state=LC_PRE, lc_dir="left"), 1.0)
+  out, _, inp = run(ao, replace(inp, left_bsd=True), DT)
+  assert ao.state == IDLE and out.lane == "ABORT"
+  out, _, inp = run(ao, replace(inp, lc_state=LC_STARTING), 1.0)
+  assert ao.state == CHANGE_LEFT and out.lane == "ABORT"  # longer than the usual 0.5 s
+  run(ao, replace(inp, lc_state=LC_FINISHING), 0.1)
+  assert ao.state == PASSING  # too late to cancel: we are in the left lane and still have to return
+
+
+def test_radar_dropout_is_no_evidence_for_the_return():
+  ao, inp = passing_with_lines()
+  _, _, inp = run(ao, inp, 1.0)
+  out, _, inp = run(ao, replace(inp, right_leads=(), radar_ok=False), 20.0)
+  assert out.lane == "NONE" and not ao.passed and ao.return_reason == "레이더정보없음"
+
+
+def test_lower_set_speed_of_the_driver_counts_for_the_return():
+  ao, inp = passing_with_lines(right_leads=((60.0, 0.0),))  # 90 km/h there, set speed 100
+  out, _, inp = run(ao, inp, 10.0)
+  assert out.lane == "NONE" and ao.return_reason == "느린차60m"
+  out, _, _ = run(ao, replace(inp, v_cruise_kph=90.0), 8.0)
+  assert out.lane == "RIGHT"
+
+
+def test_unclear_lane_lines_start_nothing():
+  ao = make()
+  out, _, _ = run(ao, eligible(**{**CENTRE, "lines_sure": False}), 10.0)
+  assert out.lane == "NONE" and ao.block_reason == "차선인식"

@@ -16,7 +16,6 @@ from openpilot.selfdrive.controls.lib.desire_lib.constants import (
 OVERTAKE_ARGS = ("LEFT", "RIGHT", "RIGHT_NOW")  # RIGHT_NOW: oncoming traffic, return without waiting for the indicator
 SIGNAL_FLASHES = 3      # complete lamp flashes seen on the car before an AutoOvertake change moves
 SIGNAL_OFF_FLASHES = 5  # the indicator is released after this many, also when the change is still running
-POINT_OF_NO_RETURN_M = 0.4  # car centre to the line being crossed
 MIN_LIT_FRAMES = 2      # shorter lamp glitches are not flashes
 
 
@@ -117,8 +116,8 @@ class AutoOvertakeDesireMixin:
     torque = getattr(carstate, "steeringTorque", 0.0)
     # The common countersteer cancel follows the held request, which may be released during the change.
     countersteer = getattr(carstate, "steeringPressed", False) and (torque < 0 if left else torque > 0)
-    # Closer than POINT_OF_NO_RETURN_M the model may settle in either lane: finish, AutoOvertake then knows where we are.
-    if not countersteer and (since_crossing >= 0.0 or self.crossing.y_min is None or self.crossing.y_min < POINT_OF_NO_RETURN_M):
+    # Cancelled right at the line the car may settle in either lane: AutoOvertake follows the lane lines to know which.
+    if not countersteer and (since_crossing >= 0.0 or self.crossing.y_min is None):
       return False
     abort = (self.carrot_fresh and getattr(carrotMan, "carrotCmd", "") == "OVERTAKE" and
              getattr(carrotMan, "carrotArg", "") == "ABORT")

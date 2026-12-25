@@ -90,7 +90,7 @@ class AutoOvertakeServMixin:
 
   def _show_lane_mode(self, CS, now):
     """Show for a moment that the 3 s LFA hold (or the web setting) switched lane mode."""
-    if CS is None:
+    if CS is None or not getattr(CS, "canValid", False):
       return
     lane_mode = getattr(CS, "useLaneLineSpeed", 0.0) > 0
     previous, self.lane_mode_seen = getattr(self, "lane_mode_seen", None), lane_mode
@@ -173,6 +173,8 @@ class AutoOvertakeServMixin:
                         not (lead.status and abs(float(l.dRel) - float(lead.dRel)) < 6.0 and
                              abs(float(l.vLead) - float(lead.vLead)) < 3.0))
 
+    lines = model.laneLines
+    has_lines = len(lines) >= 3 and len(lines[1].y) > 0 and len(lines[2].y) > 0
     # Measure from the middle of our lane: the model path already bends into the left lane during the change.
     center_x, center_y = list(model.position.x), list(model.position.y)
     if len(model.laneLines) >= 3 and len(probs) >= 3 and min(probs[1], probs[2]) >= 0.5 and len(model.laneLines[1].x) >= 2:
@@ -197,6 +199,9 @@ class AutoOvertakeServMixin:
       left_line_raw=int(getattr(CS, "leftLaneLine", -1)),
       right_line_raw=int(getattr(CS, "rightLaneLine", -1)),
       left_lane_prob=float(probs[0]) if probs else 0.0,
+      left_line_m=-float(lines[1].y[0]) if has_lines else None,
+      right_line_m=float(lines[2].y[0]) if has_lines else None,
+      lines_sure=len(probs) >= 3 and min(probs[1], probs[2]) >= 0.5,
       left_bsd=bool(CS.leftBlindspot),
       left_rear_d=float(getattr(CS, "leftRearLongDist", 0.0)),
       right_bsd=bool(CS.rightBlindspot),

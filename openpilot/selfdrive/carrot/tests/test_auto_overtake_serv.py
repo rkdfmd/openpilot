@@ -363,11 +363,13 @@ def test_left_lane_car_is_still_seen_while_the_path_bends_into_its_lane():
   add_tracks(sm, [(22, 3.5, 72, 'frontRadar')])
   serv = Serv()
   serv._init_auto_overtake()
-  assert (22.0, -5.0) in [(d, round(v, 3)) for d, v in serv._overtake_input(sm, cs, 100.0, True, False, False).left_leads]
+  inp = serv._overtake_input(sm, cs, 100.0, True, False, False)
+  assert (22.0, -5.0) in [(d, round(v, 3)) for d, v in inp.left_leads]
+  assert round(inp.left_line_m, 2) == round(inp.right_line_m, 2) == 1.8 and inp.lines_sure  # both positive inside the lane
 
 
 def test_lane_mode_switch_is_shown_for_a_moment():
-  serv, cs = Serv(), SimpleNamespace(useLaneLineSpeed=40.0)
+  serv, cs = Serv(), SimpleNamespace(useLaneLineSpeed=40.0, canValid=True)
 
   def text(now):
     serv.debugText = ""
