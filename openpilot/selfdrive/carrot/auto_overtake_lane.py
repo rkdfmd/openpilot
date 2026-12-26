@@ -80,7 +80,7 @@ class RightLane:
   while ago, often where nothing had been to the right of us before. A shoulder lane may go on for long, but nobody uses
   it while it is closed. Remembered per lane, so that a pass on the left does not start it all over again.
   """
-  SEEN_M = 3000.0   # driven beside it: longer than nearly all of them (climbing lanes: 1.8 km on average)
+  SEEN_M = 3000.0   # driven beside it: longer than most of them
   ADDED_M = 10000.0 # the same for a lane that began beside us
   ABSENT_S = 2.0    # neither a lane nor a car to be seen beyond the solid line
   GAP_S = 2.0       # a worn line or a single wrong reading

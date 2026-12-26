@@ -41,7 +41,8 @@ LC_FINISHING = "laneChangeFinishing"
 
 MIN_SPEED_KPH = 60.0
 # The rear radar shows 25 m. A left-lane car at about our set speed must still be able to brake for us when it was just
-# out of sight as we crossed the line: 40 km/h faster needs 2.5 m/s2, 70 km/h faster would need 8.
+# out of sight as we crossed the line: 40 km/h faster needs 2.5 m/s2, 70 km/h faster would need 8. Waiting for some
+# time after a fast car has passed did not make this any safer in simulations: the next one is just as invisible.
 MAX_SPEED_GAP_KPH = 40.0
 ONCOMING_SPEED = -8.0          # absolute m/s; negative means moving toward us
 ONCOMING_LOCKOUT_S = 120.0
