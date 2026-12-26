@@ -8,6 +8,7 @@ from opendbc.car.crc import CRC16_XMODEM
 from opendbc.car.hyundai.values import CAR, HyundaiFlags, HyundaiExtFlags
 from opendbc.car.hyundai.stopping import MOVING_SPEED, STOP_LOWER_BAND
 from opendbc.car.hyundai.stop_object import apply_signal_stop_object
+from opendbc.car.hyundai.paddles import scc_let_go  # lfa2
 from openpilot.common.params import Params
 from openpilot.common.filter_simple import FirstOrderFilter
 from opendbc.car.common.conversions import Conversions as CV
@@ -503,7 +504,7 @@ def create_acc_control_scc2(packer, CAN, enabled, accel_value_last, accel, stopp
     return None, accel_value_last
   interlock_active = longitudinal_interlock_active(CS)
   soft_hold_active = CS.softHoldActive > 0 and CS.out.cruiseState.available
-  acc_control_enabled = (enabled or soft_hold_active) and CS.out.cruiseState.available and CS.paddle_button_prev == 0 and getattr(CS, "paddle_hold_frames", 0) == 0 and not interlock_active
+  acc_control_enabled = (enabled or soft_hold_active) and CS.out.cruiseState.available and not scc_let_go(CS, accel) and not interlock_active  # lfa2: paddles
   enabled = acc_control_enabled
 
   acc_mode = 0 if not enabled else (2 if gas_override else 1)

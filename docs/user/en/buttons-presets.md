@@ -109,6 +109,12 @@ A **long LFA press** temporarily toggles the speed condition used by lane mode, 
 
 Vehicles that do not report paddle events will not respond. Left and right paddles currently use the same mode behavior.
 
+CAN-FD cars that send the cruise buttons in 0x1AA (Sorento, Sportage, Tucson, Santa Cruz, Carnival) send the paddles separately in 0x180. Their paddles are read as well.
+
+- When you pull `[+]` with cruise on and the car does not shift up, openpilot lets go of its cruise output for a moment, until the gear goes up or 1 s after you release the paddle. Pull once more in that time.
+- It does not let go at 10 km/h or below, or while openpilot is slowing down. `[-]` leaves the cruise output on.
+- The car does not take `[+]` when the speed is too low for the next gear.
+
 ### Common long-press behavior
 
 | Button | Long press |
