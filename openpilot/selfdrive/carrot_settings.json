@@ -91,6 +91,7 @@
               "params": [
                 "AlwaysLateral",
                 "AutoEngage",
+                "LatEnabledKeep",
                 "DisableMinSteerSpeed"
               ]
             },
@@ -2618,17 +2619,36 @@
       "group": "오토크루즈",
       "name": "AutoEngage",
       "title": "오토인게이지",
-      "descr": "주행 시작 시 자동으로 켤 기능을 선택함.\n0: 사용 안 함\n1: 조향\n2: 조향 + 크루즈 대기",
+      "descr": "주행 시작 시 자동으로 켤 기능을 선택함.\n0: 사용 안 함(차선유지 상태 기억이 켜져 있으면 지난 주행의 조향 상태로 시작)\n1: 조향\n2: 조향 + 크루즈 대기",
+      "related": ["LatEnabledKeep"],
       "egroup": "AUTOCRUISE",
       "etitle": "Auto Engage on onroad",
-      "edescr": "At the start of a drive:\n0: Off\n1: Steering\n2: Steering and cruise standby",
+      "edescr": "At the start of a drive:\n0: Off (with Remember Lane Keeping on, steering starts as it was in the last drive)\n1: Steering\n2: Steering and cruise standby",
       "cgroup": "自动巡航",
       "ctitle": "上路自动激活",
-      "cdescr": "行驶开始时自动启用的功能。\n0: 关闭\n1: 转向\n2: 转向和巡航待命",
+      "cdescr": "行驶开始时自动启用的功能。\n0: 关闭(开启“记住车道保持状态”时，沿用上次行驶的转向状态)\n1: 转向\n2: 转向和巡航待命",
       "min": 0,
       "max": 2,
       "default": 0,
       "unit": 1
+    },
+    {
+      "group": "시작",
+      "name": "LatEnabledKeep",
+      "title": "차선유지 상태 기억",
+      "descr": "시동을 껐다 켜도 지난 주행에서 마지막에 켠 차선유지(조향) 상태로 시작함.\n꺼 두었으면 꺼진 상태로 시작함.\n끄면 시동할 때마다 꺼진 상태로 시작함.\n오토인게이지 1·2는 이 설정과 관계없이 켜진 상태로 시작함.\n크루즈 없이 조향하려면 상시 조향이 필요함.",
+      "related": ["AutoEngage", "AlwaysLateral"],
+      "egroup": "START",
+      "etitle": "Remember Lane Keeping",
+      "edescr": "After an ignition cycle, lane keeping (steering) starts on or off as you last left it.\nOff: every drive starts with lane keeping off.\nAuto Engage 1 and 2 always start with it on.\nSteering without cruise needs Always Lateral.",
+      "cgroup": "启动设置",
+      "ctitle": "记住车道保持状态",
+      "cdescr": "重新点火后，车道保持(转向)沿用上次最后的开或关状态。\n关闭: 每次启动时车道保持为关闭。\n上路自动激活为 1 或 2 时始终以开启状态启动。\n不开巡航也转向时，需要开启全时横向控制。",
+      "min": 0,
+      "max": 1,
+      "default": 1,
+      "unit": 1,
+      "control": "toggle"
     },
     {
       "group": "시작",

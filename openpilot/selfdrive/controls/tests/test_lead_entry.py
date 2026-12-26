@@ -129,6 +129,7 @@ def test_automatic_request_through_cruise_helper(scene, monkeypatch, block, metr
               'CruiseSpeedUnit': 10, 'CruiseSpeedUnitBasic': 1, 'CruiseButtonLongDelay': 40}.get(k, 0)
     def get_bool(self, k): return False
     def get_float(self, k): return float(self.get_int(k))
+    def put_bool_nonblocking(self, k, v): pass  # lfa2 LatEnabledLast
 
   monkeypatch.setattr(cruise, 'Params', Settings)
   monkeypatch.setattr(cruise, 'CommandReader', lambda *a: NS(read=lambda **kw: None))

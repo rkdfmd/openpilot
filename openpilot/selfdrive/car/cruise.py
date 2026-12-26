@@ -6,6 +6,7 @@ from openpilot.cereal import car
 from openpilot.common.constants import CV
 from openpilot.selfdrive.carrot.auto_overtake_boost import PassBoostMixin
 from openpilot.selfdrive.carrot.auto_overtake_button import LfaHoldMixin, toggle_auto_overtake
+from openpilot.selfdrive.carrot.lat_enabled_keep import LatKeepMixin
 from openpilot.selfdrive.carrot.lead_entry import LeadEntryPreview, fresh as entry_fresh, preview_vehicle
 from openpilot.selfdrive.carrot.carrot_man_input import get_carrot_man
 from openpilot.selfdrive.carrot.cruise_gap import cruise_gap_levels, next_gap_personality, supported_gap_levels
@@ -163,7 +164,7 @@ from openpilot.common.params import Params
 #from openpilot.selfdrive.selfdrived.events import Events
 #EventName = log.OnroadEvent.EventName
 
-class VCruiseCarrot(LfaHoldMixin, PassBoostMixin):
+class VCruiseCarrot(LfaHoldMixin, PassBoostMixin, LatKeepMixin):
   # Class defaults keep VCruiseCarrot.__new__ test helpers working; update_v_cruise sets them per instance.
   _road_limit_live = False
   _speed_up_limit = 0
@@ -226,7 +227,7 @@ class VCruiseCarrot(LfaHoldMixin, PassBoostMixin):
     self._cruise_available = False
     self._hold_interlock_active = False
     self._steering_interlock_active = False
-    self._lat_enabled = self.params.get_int("AutoEngage") > 0
+    self._lat_enabled = self._lat_enabled_at_start()  # lfa2: AutoEngage, or the state of the last drive
     self._v_cruise_kph_at_brake = 0
     self.stock_adopt_kph = 0.  # set by card from Hyundai CAN-FD carstate: stock SCC set speed while a restart hand-over waits
     self.cruise_state_available_last = False
@@ -466,6 +467,7 @@ class VCruiseCarrot(LfaHoldMixin, PassBoostMixin):
       #if self.cruise_state_available_last: # 최초 한번이라도 cruiseState.available이 True였다면
       #  self._lat_enabled = False
     self._pass_boost(CS, CC)  # lfa2 AutoOvertake
+    self._save_lat_enabled()  # lfa2
 
     self.cruise_state_available_last = CS.cruiseState.available
     self.enabled_last = CC.enabled

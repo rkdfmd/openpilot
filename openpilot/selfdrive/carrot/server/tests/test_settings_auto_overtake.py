@@ -61,3 +61,16 @@ def test_stock_navi_auto_overtake_mirrors_the_general_settings(settings, params)
     assert f'{{"{stock["name"]}", {{PERSISTENT, {kind}, "{general["default"]}"}}}}' in params_keys
   assert "VehicleNaviAtcSeparateSettings" in by_name["VehicleNaviAtcOvertake"]["related"]
   assert "VehicleNaviAtcOvertake" in by_name["AutoOvertake"]["related"]
+
+
+def test_lane_keeping_memory_is_on_by_default_beside_auto_engage(settings, params):
+  by_name = {p["name"]: p for p in params}
+  item = by_name["LatEnabledKeep"]
+  assert (item["min"], item["max"], item["default"], item["control"]) == (0, 1, 1, "toggle")
+  start = next(group for category in settings["menu"] for section in category["groups"]
+               for group in section.get("groups", []) if group["id"] == "BASIC_START")["params"]
+  assert start[start.index("AutoEngage") + 1] == "LatEnabledKeep"
+  assert "LatEnabledKeep" in by_name["AutoEngage"]["related"] and "AutoEngage" in item["related"]
+  params_keys = PARAMS_KEYS_PATH.read_text(encoding="utf-8")
+  assert '{"LatEnabledKeep", {PERSISTENT, BOOL, "1"}}' in params_keys
+  assert '{"LatEnabledLast", {PERSISTENT, BOOL}}' in params_keys and "LatEnabledLast" not in by_name
