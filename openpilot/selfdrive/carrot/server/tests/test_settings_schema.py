@@ -509,7 +509,7 @@ def test_atc_is_directly_accessible_and_stock_settings_source_is_first(settings)
   assert set(general["sections"][0]["items"]) == {
     "AutoTurnControl", "AutoTurnControlRightLaneChange", "AutoTurnControlSpeedTurn", "AutoTurnControlTurnEnd",
     "AutoTurnDistOffset", "AutoTurnMapChange", "AutoOvertake", "AutoOvertakeSpeedDiff", "AutoOvertakeTime",
-    "AutoOvertakeBoost", "AutoOvertakeReturnDelay", "AutoOvertakeEnforcement",
+    "AutoOvertakeBoost", "AutoOvertakeReturnDelay", "AutoOvertakeEnforcement", "AutoOvertakeRightFirst",
   }
   assert by_name["AutoTurnControlRightLaneChange"]["detail_parent"] == "AutoTurnControl"
   assert (general["count"], stock["count"]) == (6, 11)

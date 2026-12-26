@@ -5,7 +5,8 @@ so the status that carrot_serv appends to szPosRoadName is drawn on its own line
 """
 import pyray as rl
 
-STATES = {"left": "추월: 왼쪽 이동", "pass": "추월 중", "right": "추월: 복귀"}
+STATES = {"left": "추월: 왼쪽 이동", "moveright": "추월: 오른쪽 이동", "pass": "추월 중", "right": "추월: 복귀"}
+DONE = {"오른쪽차로유지": "오른쪽 차로 유지", "원래차로": "원래 차로 복귀"}
 
 
 def overtake_status(road_name: str) -> str:
@@ -21,6 +22,10 @@ def overtake_status(road_name: str) -> str:
     return f"추월 불가: {last[5:]}"
   if last.startswith("추월종료:"):
     return f"추월 종료: {last[5:]}"
+  if last.startswith("추월완료:"):
+    return f"추월 완료: {DONE.get(last[5:], last[5:])}"
+  if last.startswith("추월준비:"):
+    return f"추월 준비: {last[5:]}"
   for word in ("추월", "복귀"):
     if last == word + "준비":
       return word + " 준비"

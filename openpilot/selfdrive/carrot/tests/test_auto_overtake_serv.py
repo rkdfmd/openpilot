@@ -381,3 +381,75 @@ def test_lane_mode_switch_is_shown_for_a_moment():
   assert text(101.0) == " 차선모드:레인리스" and text(104.9) == " 차선모드:레인리스" and text(105.1) == ""
   cs.useLaneLineSpeed = 40.0
   assert text(106.0) == " 차선모드:레인모드"
+
+
+def three_lanes(right_edge=5.4):
+  """Lane 2 of 3 without lane data; the outer right line is `right_edge` metres to the right (0..50 m, 50..120 m)."""
+  cs, sm, rs, mv = make_inputs()
+  cs.vehicleNaviCurrentLane = cs.vehicleNaviLaneCount = 0
+  near, far = right_edge if isinstance(right_edge, tuple) else (right_edge, right_edge)
+  for line, y in zip(mv.init('laneLines', 4), ([-5.4] * 4, [-1.8] * 4, [1.8] * 4, [5.4, near, far, far]), strict=True):
+    line.x, line.y = [0.0, 40.0, 60.0, 120.0], y
+  rs.leadOne.status = False
+  serv = Serv(settings=(True, 5, 5, 10, 3, 0, True))
+  add_tracks(sm, [(60, -3.5, 100, 'frontRadar')])
+  now = run(serv, sm, cs, 100.0, 2300)  # 2.9 km without a slower car ahead, some traffic in the right lane
+  sm['liveTracks'].init('points', 0)
+  now = run(serv, sm, cs, now, 200)
+  assert serv.carrotCmd == "" and serv.auto_overtake.right_lane.remaining == 0.0 and serv.auto_overtake.right_lane.in_use
+  rs.leadOne.status = True
+  return serv, cs, sm, rs, mv, now
+
+
+def test_free_right_lane_first_through_the_command_slot():
+  serv, cs, sm, _, mv, now = three_lanes()
+  now = run(serv, sm, cs, now, 70)
+  serv.debugText = ""
+  now = run(serv, sm, cs, now, 1)
+  assert serv.debugText == " 추월준비:오른쪽"
+  now = run(serv, sm, cs, now, 40)
+  assert (serv.carrotCmd, serv.carrotArg) == ('OVERTAKE', 'RIGHT') and serv.debugText.endswith(" OT:moveright")
+  mv.meta.laneChangeDirection = 'right'
+  for state in ('laneChangeStarting', 'laneChangeFinishing'):
+    for moved in ([0.1 * i for i in range(36)] if state == 'laneChangeStarting' else [3.6]):
+      left, right = (1.8 + moved, 1.8 - moved) if moved < 1.8 else (moved - 1.8, 5.4 - moved)
+      mv.laneLines[1].y, mv.laneLines[2].y = [-left] * 4, [right] * 4
+      mv.meta.laneChangeState = state
+      serv.debugText = ""
+      now = run(serv, sm, cs, now, 1)
+  mv.meta.laneChangeState, mv.meta.laneChangeDirection = 'off', 'none'
+  serv.debugText = ""
+  now = run(serv, sm, cs, now, 1)
+  assert (serv.carrotCmd, serv.carrotArg) == ('OVERTAKE', 'NONE') and serv.debugText == " 추월완료:오른쪽차로유지"
+  run(serv, sm, cs, now, 300)
+  assert serv.carrotArg == "NONE" and cs.vCruise == 100  # neither a return nor a raised set speed
+
+
+def test_right_lane_cars_far_ahead_or_on_the_line_send_the_pass_to_the_left():
+  def side(change, right_edge=5.4):
+    serv, cs, sm, rs, _, now = three_lanes(right_edge)
+    change(sm, rs)
+    run(serv, sm, cs, now, 110)
+    return serv.carrotArg
+
+  def on_the_line(sm, rs):
+    car = rs.init('leadsCenter', 2)
+    for lead, (d, v, offset) in zip(car, ((36, 88, -1.3), (55, 80, -1.4)), strict=True):  # the lead itself, and one hugging the line
+      lead.status, lead.dRel, lead.vLead, lead.vRel, lead.dPath = True, d, v / 3.6, (v - 90) / 3.6, offset
+
+  assert side(lambda sm, rs: None) == "RIGHT"
+  assert side(lambda sm, rs: add_tracks(sm, [(150, -3.5, 80, 'frontRadar')])) == "LEFT"
+  assert side(lambda sm, rs: add_tracks(sm, [(150, -3.5, 110, 'frontRadar')])) == "RIGHT"
+  assert side(lambda sm, rs: add_tracks(sm, [(150, -3.5, 0, 'frontRadar')])) == "RIGHT"  # sign or bridge
+  assert side(on_the_line) == "LEFT"
+  assert side(lambda sm, rs: None, right_edge=(7.0, 7.0)) == "LEFT"  # widens within 50 m: an exit
+  assert side(lambda sm, rs: None, right_edge=(5.4, 7.0)) == "RIGHT"  # too far ahead for this line
+
+
+def test_right_first_is_read_for_both_navigation_sources():
+  serv, names = Serv(), []
+  serv._get_int_param = lambda name, default: default
+  serv._get_bool_param = lambda name, default: names.append(name) or default
+  serv.read_auto_overtake_params()
+  assert {"AutoOvertakeRightFirst", "VehicleNaviAtcOvertakeRightFirst"} <= set(names)
+  assert serv.auto_overtake_settings[-1] is serv.auto_overtake_settings_vnavi[-1] is True

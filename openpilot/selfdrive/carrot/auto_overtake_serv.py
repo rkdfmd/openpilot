@@ -6,7 +6,9 @@ inherits this mixin and calls read_auto_overtake_params() and update_auto_overta
 AutoOvertake shares carrotMan's single command slot (carrotCmdIndex/carrotCmd/carrotArg): it holds
 "OVERTAKE LEFT/RIGHT/NONE" level-triggered for DesireHelper and writes one-shot "SPEED <kph>" for cruise.
 """
-from openpilot.selfdrive.carrot.auto_overtake import REASON_EXIT_NEAR, REASON_LEFTMOST, REASON_NO_SLOW_LEAD, AutoOvertake, OvertakeInput
+from openpilot.selfdrive.carrot.auto_overtake import (
+  DONE_LABELS, REASON_EXIT_NEAR, REASON_LEFTMOST, REASON_NO_SLOW_LEAD, SIDE_NAMES, AutoOvertake, OvertakeInput,
+)
 from openpilot.selfdrive.carrot.auto_overtake_button import OVERTAKE_ACTIVE_PARAM
 from openpilot.selfdrive.carrot.auto_overtake_tracks import side_cars
 from openpilot.selfdrive.carrot.signal_road_policy import navi_motorway
@@ -15,9 +17,10 @@ OVERTAKE_EXIT_GUARD_M = 2000.0
 # radarState side leads are everything beyond 1.8 m from our path: an exit ramp, two lanes over, even a guardrail.
 # Only the next lane decides the return. DesireHelper still checks every side track before the car moves.
 NEXT_LANE_MAX_M = 5.5
-LEFT_CENTER_OFFSET_M = 1.0
+CENTER_OFFSET_M = 1.0
+RIGHT_LANE_LOOK_M = 50.0  # the outer line is too uncertain farther ahead
 SWITCH_SHOW_S = 4.0
-OVERTAKE_DISABLED = (False, 5, 5, 10, 3, 0)
+OVERTAKE_DISABLED = (False, 5, 5, 10, 3, 0, False)
 
 
 class AutoOvertakeServMixin:
@@ -35,6 +38,7 @@ class AutoOvertakeServMixin:
       self._get_int_param(prefix + "Boost", 10),
       self._get_int_param(prefix + "ReturnDelay", 3),
       self._get_int_param(prefix + "Enforcement", 0),
+      self._get_bool_param(prefix + "RightFirst", True),
     )
 
   def _init_auto_overtake(self):
@@ -138,7 +142,7 @@ class AutoOvertakeServMixin:
     elif out.status != "idle":
       self.debugText += f" OT:{out.status}"
     elif now < ao.ended_until and ao.ended_reason:
-      self.debugText += f" 추월종료:{ao.ended_reason}"
+      self.debugText += f" 추월{'완료' if ao.last_event in DONE_LABELS else '종료'}:{ao.ended_reason}"
     elif ao.block_reason != REASON_NO_SLOW_LEAD:
       # Held up by a slower lead: show which gate is closed, next to the road name.
       reason = ao.block_reason
@@ -147,7 +151,7 @@ class AutoOvertakeServMixin:
       if reason == REASON_LEFTMOST:
         self.debugText += f" 추월불가:{reason}"  # not something to wait for: there is no lane to the left
       else:
-        self.debugText += f" 추월대기:{reason}" if reason else " 추월준비"
+        self.debugText += f" 추월대기:{reason}" if reason else f" 추월준비:{SIDE_NAMES[ao.side]}"  # which mirror to check
 
   def _overtake_input(self, sm, CS, now, highway, enforcement, exit_near):
     if CS is None:
@@ -166,12 +170,11 @@ class AutoOvertakeServMixin:
       return tuple((float(l.dRel), float(l.vRel)) for l in (*leads, single)
                    if l.status and not abs(float(l.dPath)) > max_offset)
 
+    # A car hugging the line, or a slightly wrong path, leaves a next-lane car just inside the 1.8 m "centre" list.
+    hugging = [l for l in radar.leadsCenter if l.status and
+               not (lead.status and abs(float(l.dRel) - float(lead.dRel)) < 6.0 and abs(float(l.vLead) - float(lead.vLead)) < 3.0)]
     left_leads = side_leads(radar.leadsLeft, radar.leadLeft)
-    # A car hugging the line, or a slightly wrong path, leaves a left-lane car just inside the 1.8 m "centre" list.
-    left_leads += tuple((float(l.dRel), float(l.vRel)) for l in radar.leadsCenter
-                        if l.status and float(l.dPath) > LEFT_CENTER_OFFSET_M and
-                        not (lead.status and abs(float(l.dRel) - float(lead.dRel)) < 6.0 and
-                             abs(float(l.vLead) - float(lead.vLead)) < 3.0))
+    left_leads += tuple((float(l.dRel), float(l.vRel)) for l in hugging if float(l.dPath) > CENTER_OFFSET_M)
 
     lines = model.laneLines
     has_lines = len(lines) >= 3 and len(lines[1].y) > 0 and len(lines[2].y) > 0
@@ -180,8 +183,10 @@ class AutoOvertakeServMixin:
     if len(model.laneLines) >= 3 and len(probs) >= 3 and min(probs[1], probs[2]) >= 0.5 and len(model.laneLines[1].x) >= 2:
       center_x = list(model.laneLines[1].x)
       center_y = [(a + b) / 2 for a, b in zip(model.laneLines[1].y, model.laneLines[2].y, strict=True)]
-    raw_left, raw_right, raw_seen = side_cars(sm['liveTracks'].points, center_x, center_y,
-                                              float(CS.vEgo), float(lead.dRel) if lead.status else None, float(lead.vLead))
+    raw_left, raw_right, raw_more, raw_seen = side_cars(sm['liveTracks'].points, center_x, center_y, float(CS.vEgo),
+                                                        float(lead.dRel) if lead.status else None, float(lead.vLead))
+    right_leads = side_leads(radar.leadsRight, radar.leadRight, NEXT_LANE_MAX_M) + raw_right
+    right_width = [b - a for x, a, b in zip(lines[2].x, lines[2].y, lines[3].y, strict=True) if x <= RIGHT_LANE_LOOK_M] if len(lines) >= 4 else []
 
     return OvertakeInput(
       now=now,
@@ -199,6 +204,8 @@ class AutoOvertakeServMixin:
       left_line_raw=int(getattr(CS, "leftLaneLine", -1)),
       right_line_raw=int(getattr(CS, "rightLaneLine", -1)),
       left_lane_prob=float(probs[0]) if probs else 0.0,
+      right_lane_prob=float(probs[3]) if len(probs) >= 4 else 0.0,
+      right_lane_width=(float(min(right_width)), float(max(right_width))) if right_width else (),
       left_line_m=-float(lines[1].y[0]) if has_lines else None,
       right_line_m=float(lines[2].y[0]) if has_lines else None,
       lines_sure=len(probs) >= 3 and min(probs[1], probs[2]) >= 0.5,
@@ -211,7 +218,8 @@ class AutoOvertakeServMixin:
       right_rear_d=float(getattr(CS, "rightRearLongDist", 0.0)),
       bsd_ok=bool(getattr(CS, "tbtRearInputsAvailable", False)),
       left_leads=left_leads + raw_left,
-      right_leads=side_leads(radar.leadsRight, radar.leadRight, NEXT_LANE_MAX_M) + raw_right,
+      right_leads=right_leads,
+      right_cars=right_leads + raw_more + tuple((float(l.dRel), float(l.vRel)) for l in hugging if float(l.dPath) < -CENTER_OFFSET_M),
       left_near=raw_left,
       right_near=raw_right,
       # Stock SCC (track 0) and vision see only the car ahead; a side list built from them proves nothing.

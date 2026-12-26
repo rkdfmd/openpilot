@@ -34,7 +34,12 @@ def test_auto_overtake_is_opt_in_with_detail_settings(settings, params):
     assert (item["min"], item["max"], item["default"]) == (low, high, default)
     assert item["detail_parent"] == "AutoOvertake" and item["group"] == master["group"]
     assert f'{{"{name}", {{PERSISTENT, INT, "{default}"}}}}' in params_keys
+  right = by_name["AutoOvertakeRightFirst"]
+  assert (right["min"], right["max"], right["default"], right["control"], right["risk"]) == (0, 1, 1, "toggle", "high")
+  assert right["detail_parent"] == "AutoOvertake" and right["group"] == master["group"]
+  assert '{"AutoOvertakeRightFirst", {PERSISTENT, BOOL, "1"}}' in params_keys
   for key in ("descr", "edescr", "cdescr"):
+    assert "3" in right[key].splitlines()[3] and "10" in right[key].splitlines()[3] and len(right[key].splitlines()) == 5
     assert [line.split(": ", 1)[0] for line in by_name["AutoOvertakeEnforcement"][key].splitlines()] == ["0", "1", "2"]
   # Yellow, solid and unknown lines never start a pass.
   assert all(term in master["descr"] for term in ("노란선", "실선", "60km/h"))
@@ -45,14 +50,14 @@ def test_stock_navi_auto_overtake_mirrors_the_general_settings(settings, params)
   vnavi = next(group for category in settings["menu"] for group in category.get("groups", [])
                for group in group.get("groups", [group]) if group.get("id") == "VNAVI_TBT")
   params_keys = PARAMS_KEYS_PATH.read_text(encoding="utf-8")
-  for suffix in ("", "SpeedDiff", "Time", "Boost", "ReturnDelay", "Enforcement"):
+  for suffix in ("", "SpeedDiff", "Time", "Boost", "ReturnDelay", "Enforcement", "RightFirst"):
     general, stock = by_name["AutoOvertake" + suffix], by_name["VehicleNaviAtcOvertake" + suffix]
     assert stock["name"] in vnavi["params"]
     assert stock["group"] == by_name["VehicleNaviAtcSeparateSettings"]["group"]
     for key in ("min", "max", "default", "unit", "control", "options", "display_unit"):
       assert stock.get(key) == general.get(key), (stock["name"], key)
     assert stock.get("detail_parent") == ("VehicleNaviAtcOvertake" if suffix else None)
-    kind = "BOOL" if not suffix else "INT"
+    kind = "BOOL" if suffix in ("", "RightFirst") else "INT"
     assert f'{{"{stock["name"]}", {{PERSISTENT, {kind}, "{general["default"]}"}}}}' in params_keys
   assert "VehicleNaviAtcSeparateSettings" in by_name["VehicleNaviAtcOvertake"]["related"]
   assert "VehicleNaviAtcOvertake" in by_name["AutoOvertake"]["related"]

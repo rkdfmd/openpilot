@@ -6,6 +6,7 @@ hand without the indicator. AutoOvertake must know, or it forgets to return or r
 """
 import math
 from collections import deque
+from dataclasses import dataclass
 
 NEAR_M = 1.0      # the car centre came this close to the line, then the model relabelled it
 JUMP_M = 1.5      # and the next line further out took its place (same rule as DesireHelper's LaneCrossing)
@@ -24,6 +25,7 @@ class LanePosition:
     self.shift = shift
     self.sure = True              # no longer stretch without clear lane lines since then
     self.unclear_since = None
+    self.unclear = False
     self.closest = [math.inf, math.inf]
     self.seen = False
 
@@ -31,13 +33,15 @@ class LanePosition:
     """Distances from the car centre to the left and right line of the current lane."""
     if not all(isinstance(v, (int, float)) and math.isfinite(v) for v in (left, right)):
       self.sure = False
+      self.unclear = True
       self.samples.clear()
       return
     if sure:
       self.unclear_since = None
     elif self.unclear_since is None:
       self.unclear_since = now
-    elif now - self.unclear_since > UNCLEAR_MAX_S:
+    self.unclear = self.unclear_since is not None and now - self.unclear_since > UNCLEAR_MAX_S
+    if self.unclear:
       self.sure = False
     self.seen = True
     self.closest = [min(self.closest[0], left), min(self.closest[1], right)]
@@ -58,3 +62,76 @@ class LanePosition:
   def stayed(self, direction):
     """True only with clear lines all along that never came near: the car did not leave its lane."""
     return self.seen and self.sure and self.closest[0 if direction == "left" else 1] >= NEAR_M
+
+
+@dataclass
+class _Lane:
+  added: bool = False             # it began beside us
+  metres: float = 0.0
+  seen: float = -math.inf         # its line was dashed at this time
+  used: float = 0.0               # seconds with a car driving there
+  used_at: float = -math.inf
+
+
+class RightLane:
+  """Is the lane on the right an ordinary, open lane of the road?
+
+  An exit, merging, climbing or shoulder lane looks like any other empty lane behind a dashed line, but it began a short
+  while ago, often where nothing had been to the right of us before. A shoulder lane may go on for long, but nobody uses
+  it while it is closed. Remembered per lane, so that a pass on the left does not start it all over again.
+  """
+  SEEN_M = 3000.0   # driven beside it: longer than nearly all of them (climbing lanes: 1.8 km on average)
+  ADDED_M = 10000.0 # the same for a lane that began beside us
+  ABSENT_S = 2.0    # neither a lane nor a car to be seen beyond the solid line
+  GAP_S = 2.0       # a worn line or a single wrong reading
+  AWAY_S = 60.0     # in another lane this long: the road may have changed
+  USED_S = 5.0
+  UNUSED_S = 120.0  # nobody there for this long: it may be closed by now
+
+  def __init__(self):
+    self.lanes = {}               # 0: the lane beside us where we began, +1: one further to the right
+    self.index = 0
+    self.arrived = self.last = -math.inf
+    self.absent_since = None
+    self.absent = False
+
+  @property
+  def remaining(self):
+    """Metres still to drive beside it until it counts as a lane of the road."""
+    lane = self.lanes.get(self.index, _Lane())
+    return max(0.0, (self.ADDED_M if lane.added else self.SEEN_M) - lane.metres)
+
+  @property
+  def in_use(self):
+    return self.lanes.get(self.index, _Lane()).used >= self.USED_S
+
+  def update(self, now, v_ego, dashed, visible, traffic, step=0, changing=False, lost=False):
+    """`step`: lanes crossed in this frame. `lost`: no clear lines for so long that we may be in another lane."""
+    elapsed, self.last = now - self.last, now
+    if lost:
+      self.lanes.clear()
+    if step:
+      self.index += step
+      self.arrived = now
+    if step or lost or changing:
+      self.absent_since, self.absent = None, False
+    lane = self.lanes.get(self.index)
+    if lane is None or now - lane.seen > self.AWAY_S or now - max(lane.seen, self.arrived) > self.GAP_S:
+      lane = self.lanes[self.index] = _Lane(added=self.absent)
+    if not dashed:
+      if visible or traffic or changing:  # a truck may hide the outer line
+        self.absent_since = None
+      elif self.absent_since is None:
+        self.absent_since = now
+      self.absent |= self.absent_since is not None and now - self.absent_since >= self.ABSENT_S
+      return
+    self.absent_since, self.absent = None, False
+    lane.seen = now
+    if changing or not (0.0 < elapsed < 0.5 and math.isfinite(v_ego)):
+      return
+    lane.metres += max(0.0, v_ego) * elapsed
+    if traffic:
+      lane.used += elapsed
+      lane.used_at = now
+    elif now - lane.used_at > self.UNUSED_S:
+      lane.used = 0.0
