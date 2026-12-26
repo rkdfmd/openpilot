@@ -71,6 +71,8 @@ class _Lane:
   seen: float = -math.inf         # its line was dashed at this time
   used: float = 0.0               # seconds with a car driving there
   used_at: float = -math.inf
+  need: float = 0.0               # metres to drive beside it
+  known: bool = False             # it has counted as a lane of the road before
 
 
 class RightLane:
@@ -81,12 +83,13 @@ class RightLane:
   it while it is closed. Remembered per lane, so that a pass on the left does not start it all over again.
   """
   SEEN_M = 3000.0   # driven beside it: longer than most of them
-  ADDED_M = 10000.0 # the same for a lane that began beside us
+  ADDED_M = 10000.0 # the same for a lane that began beside us: climbing lanes
+  AGAIN_M = 1500.0  # a known lane that stayed in view beside a solid line (bridge, tunnel, junction): longer than an exit
   ABSENT_S = 2.0    # neither a lane nor a car to be seen beyond the solid line
   GAP_S = 2.0       # a worn line or a single wrong reading
   AWAY_S = 60.0     # in another lane this long: the road may have changed
   USED_S = 5.0
-  UNUSED_S = 120.0  # nobody there for this long: it may be closed by now
+  UNUSED_S = 300.0  # nobody there for this long: it may be closed by now
 
   def __init__(self):
     self.lanes = {}               # 0: the lane beside us where we began, +1: one further to the right
@@ -99,7 +102,7 @@ class RightLane:
   def remaining(self):
     """Metres still to drive beside it until it counts as a lane of the road."""
     lane = self.lanes.get(self.index, _Lane())
-    return max(0.0, (self.ADDED_M if lane.added else self.SEEN_M) - lane.metres)
+    return max(0.0, (lane.need or self.SEEN_M) - lane.metres)
 
   @property
   def in_use(self):
@@ -115,9 +118,6 @@ class RightLane:
       self.arrived = now
     if step or lost or changing:
       self.absent_since, self.absent = None, False
-    lane = self.lanes.get(self.index)
-    if lane is None or now - lane.seen > self.AWAY_S or now - max(lane.seen, self.arrived) > self.GAP_S:
-      lane = self.lanes[self.index] = _Lane(added=self.absent)
     if not dashed:
       if visible or traffic or changing:  # a truck may hide the outer line
         self.absent_since = None
@@ -125,11 +125,20 @@ class RightLane:
         self.absent_since = now
       self.absent |= self.absent_since is not None and now - self.absent_since >= self.ABSENT_S
       return
+    lane = self.lanes.get(self.index)
+    if lane is None or now - lane.seen > self.AWAY_S or now - max(lane.seen, self.arrived) > self.GAP_S:
+      known = lane is not None and lane.known and now - lane.seen <= self.AWAY_S
+      if known:
+        need = self.SEEN_M if self.absent else self.AGAIN_M
+      else:
+        need = self.ADDED_M if self.absent else self.SEEN_M
+      lane = self.lanes[self.index] = _Lane(added=self.absent and not known, need=need, known=known)
     self.absent_since, self.absent = None, False
     lane.seen = now
     if changing or not (0.0 < elapsed < 0.5 and math.isfinite(v_ego)):
       return
     lane.metres += max(0.0, v_ego) * elapsed
+    lane.known |= lane.metres >= lane.need
     if traffic:
       lane.used += elapsed
       lane.used_at = now

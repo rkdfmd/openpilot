@@ -236,6 +236,7 @@ class AutoOvertake:
     self.enabled = False
     self.switched_on = True       # the long LFA press; carrot_serv starts every drive with False
     self.right_first = False
+    self.right_reason = ""       # why the right lane is not used although the road has one
     self.side = "left"            # where the next pass goes
     self.blocked_time = {"left": -math.inf, "right": -math.inf}
     self.left_rear_max = 0.0      # longest rear distance shown so far; far enough proves that the value works
@@ -711,6 +712,7 @@ class AutoOvertake:
   def _choose_side(self, inp):
     """Right first if that is a choice, else left. Returns (side, why neither is possible now)."""
     left, right = self._side_block_reason(inp, "left"), self._side_block_reason(inp, "right")
+    self.right_reason = right or ""
     announced = self.cond_since is not None and self.side == "left"  # the driver already looks to the left
     if right == "" and not (announced and left == ""):
       return "right", ""
