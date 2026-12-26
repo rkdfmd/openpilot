@@ -85,16 +85,43 @@ def test_much_slower_car_that_stops_or_turns_off_beside_us_is_forgotten_at_once(
   assert not road.car.hidden
 
 
-@pytest.mark.parametrize("rear,hidden", [(True, True), (False, False)])
-def test_overtaken_car_that_never_turns_up_behind_us_is_still_beside_us(rear, hidden):
-  """The rear distance has shown one before that we overtook as fast. The blind-spot sensor alone is not that reliable."""
+@pytest.mark.parametrize("speed,rear,hidden", [(-3.8, True, True), (-3.8, False, False), (-5.0, True, False)])
+def test_overtaken_car_that_never_turns_up_behind_us_is_still_beside_us(speed, rear, hidden):
+  """The rear distance has shown one before that we overtook as fast. The blind-spot sensor alone is not that reliable.
+  One that is 18 km/h slower cannot take up our speed within the few metres beside us: it has left that lane."""
   road = Road(rear=rear)
-  road.step(6.0, -5.0, 8.0)
-  road.step(6.0, -5.0, 1.0)
+  road.step(6.0, speed, 8.0)
+  road.step(6.0, speed, 1.0)
   road.step(None, 0.0, LIMIT_S - 1.0)
   assert road.car.hidden == hidden
   road.step(None, 0.0, 1.0)
   assert not road.car.hidden  # it may have left the lane beside us
+
+
+@pytest.mark.parametrize("speed,hidden", [(-5.3, False), (-1.0, True)])
+def test_blind_spot_that_goes_dark_beside_an_overtaken_car(speed, hidden):
+  """The front corner lights it for a moment, then nothing shows the car: it did not take up our speed within a second."""
+  car, now, position = HiddenCar(), 100.0, 9.0
+  while position > -1.5:
+    now, position = now + DT, position + speed * DT
+    car.update(now, V, [(position, speed)] if position > RADAR_M else [], position < 4.0, 24.9)
+  for _ in range(round(5.0 / DT)):
+    now += DT
+    car.update(now, V, [], False, 24.9)
+  assert car.hidden == hidden
+
+
+def test_car_followed_by_the_front_corner_may_have_taken_up_our_speed():
+  """The corner reports no speed: the last one was measured farther ahead, with room left to speed up."""
+  car, now, position = HiddenCar(), 100.0, 14.0
+  car.reports_mps = 5.5
+  while position > 1.0:
+    now, position = now + DT, position - 5.0 * DT
+    car.update(now, V, [(position, -5.0)] if position > 8.0 else [], False, 24.9, position if position < 9.0 else 0.0)
+  for _ in range(round(10.0 / DT)):
+    now += DT
+    car.update(now, V, [], False, 24.9)
+  assert car.hidden
 
 
 def test_car_that_takes_up_our_speed_beside_us_is_not_behind_us():

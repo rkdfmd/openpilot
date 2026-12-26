@@ -90,3 +90,45 @@ class PassedCar:
     self.nearest = min(((d, v) for d, v in left_leads if math.isfinite(d) and math.isfinite(v) and 0.0 <= d < self.RANGE_M), default=None)
     if before and before[0] < self.BESIDE_M and before[1] < 0.0 and (self.nearest is None or self.nearest[0] > before[0] + self.JUMP_M):
       self.gap, self.speed = 0.0, v_ego + before[1]
+
+
+class TargetCar:
+  """The slower car that a pass is for, followed from the pull-out on.
+
+  A slower car farther ahead is another one. It does not keep us in the passing lane as long as there is room behind it.
+  """
+  MARGIN_M = 8.0
+  MARGIN_GROWTH = 2.0   # more for every second without a match
+  MARGIN_MAX_M = 14.0   # a car this close ahead of it leaves no room for a return in between anyway
+  SPEED_MPS = 3.0       # and it drives about as fast as before; every second without a match allows as much again
+  BEHIND_M = 30.0
+
+  def __init__(self):
+    self.gap = None     # estimated distance ahead, negative behind us
+    self.speed = 0.0
+    self.seen = self.last = -math.inf
+
+  def start(self, now, gap, speed):
+    self.gap, self.speed, self.seen, self.last = gap, speed, now, now
+
+  def update(self, now, v_ego, cars):
+    """cars: (dRel, vRel) of everything that may be it."""
+    elapsed, self.last = now - self.last, now
+    if self.gap is None or not math.isfinite(v_ego):
+      return
+    self.gap += (self.speed - v_ego) * min(elapsed, 0.5)
+    if self.gap < -self.BEHIND_M:
+      self.gap = None
+      return
+    unseen = now - self.seen
+    margin, speeds = min(self.MARGIN_M + self.MARGIN_GROWTH * unseen, self.MARGIN_MAX_M), self.SPEED_MPS * (1.0 + unseen)
+    found = min(((abs(d - self.gap) + 2.0 * abs(v_ego + v_rel - self.speed), d, v_ego + v_rel) for d, v_rel in cars
+                 if math.isfinite(d) and math.isfinite(v_rel) and d >= 0.0 and abs(d - self.gap) <= margin and
+                 abs(v_ego + v_rel - self.speed) <= speeds), default=None)
+    if found is not None:
+      _, self.gap, self.speed = found
+      self.seen = now
+
+  def ahead(self, now, slow_kph):
+    """Its distance while the radar shows it ahead and slower, else None: passed, gone, or no longer slower."""
+    return self.gap if self.gap is not None and self.seen == now and self.speed * 3.6 <= slow_kph else None

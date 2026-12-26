@@ -26,6 +26,8 @@ def overtake_status(road_name: str) -> str:
     return f"추월 완료: {DONE.get(last[5:], last[5:])}"
   if last.startswith("추월준비:"):
     return f"추월 준비: {last[5:]}"
+  if last.startswith("추월중:"):
+    return f"추월 중: {last[4:]}"
   for word in ("추월", "복귀"):
     if last == word + "준비":
       return word + " 준비"

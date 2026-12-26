@@ -66,12 +66,14 @@ def run(serv, sm, cs, now, frames):
 
 
 def test_input_is_read_from_real_messages():
-  cs, sm, _, _ = make_inputs()
+  cs, sm, rs, _ = make_inputs()
   serv = Serv()
   serv._init_auto_overtake()
   inp = serv._overtake_input(sm, cs, 100.0, True, False, False)
-  assert inp.active and inp.lane == 2 and inp.left_line_raw == 10 and inp.lc_state == 'off'
+  assert inp.active and inp.lane == 2 and inp.left_line_raw == 10 and inp.lc_state == 'off' and not inp.lead_radar
   assert inp.left_leads == ((110.0, 3.0),)
+  rs.leadOne.radar = True
+  assert serv._overtake_input(sm, cs, 100.0, True, False, False).lead_radar
 
 
 def test_hold_release_and_boost_through_the_command_slot():
@@ -253,7 +255,8 @@ def test_return_status_is_shown_while_passing():
   serv._init_auto_overtake()
   out = type("Out", (), {"lane": "NONE", "boost_kph": None, "status": "pass"})()
   serv.auto_overtake.update = lambda inp: out
-  for reason, text in ((None, " OT:pass"), ("오른쪽차량", " 복귀대기:오른쪽차량"), ("", " 복귀준비")):
+  for reason, text in ((None, " OT:pass"), ("오른쪽차량", " 복귀대기:오른쪽차량"), ("", " 복귀준비"),
+                       ("느린차45m", " 추월중:느린차45m")):
     serv.debugText, serv.auto_overtake.return_reason = "", reason
     serv._update_auto_overtake(sm, cs, 100.0, True, False, False)
     assert serv.debugText == text
@@ -466,7 +469,7 @@ def test_free_right_lane_first_through_the_command_slot():
   serv.debugText = ""
   now = run(serv, sm, cs, now, 1)
   assert (serv.carrotCmd, serv.carrotArg) == ('OVERTAKE', 'NONE') and serv.debugText == " 추월완료:오른쪽차로유지"
-  run(serv, sm, cs, now, 300)
+  run(serv, sm, cs, now, 180)
   assert serv.carrotArg == "NONE" and cs.vCruise == 100  # neither a return nor a raised set speed
 
 

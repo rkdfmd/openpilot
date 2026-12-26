@@ -28,6 +28,7 @@ PASSES_US_S = 0.3       # no car gets past us in less time than this
 SURE_MPS = 2.0          # the sensor may never report a car that we overtake faster than this
 BSD_ONLY_MPS = 3.5      # without rear distances it does not do so every time: rely on it no farther than this
 REPORTS_MAX_MPS = 5.5   # a car that we overtake faster than this cannot take up our speed before it is behind us
+TAKE_UP_MPS2 = 1.5      # nor does one that would have to speed up harder than this
 DRIFT_MPS = 0.5         # it does not keep its speed exactly
 TREND_S = 1.0           # it was speeding up before we lost sight of it: assume that it goes on up to our speed
 TREND_MIN = 0.3         # m/s2
@@ -45,7 +46,8 @@ class HiddenCar:
 
   def reset(self):
     """We are in another lane."""
-    self.car = None             # [position, speed, to the side, speed before] of the nearest one ahead, followed on when lost
+    # [position, speed, to the side, speed before, position when the speed was measured] of the nearest one ahead, followed on
+    self.car = None
     self.seen = -math.inf
     self.came_out = False       # it was first seen close to us, not coming nearer from farther ahead
     self.inside = None          # [position, speed] of a car in the blind spot
@@ -59,14 +61,16 @@ class HiddenCar:
     self.since = 0.0
     self.left_bsd = False       # it came out of the blind spot
     self.stays = False          # so slowly that it may have stopped beside us
+    self.keeps_up = False       # it can have taken up our speed before the blind spot
     self.limit = LIMIT_S
 
   @property
   def hidden(self):
     return self.ghost is not None
 
-  def _hide(self, now, position, speed, gain=0.0, left_bsd=False, stays=False, limit=LIMIT_S):
-    self.ghost, self.since, self.gain, self.left_bsd, self.stays, self.limit = [position, speed], now, gain, left_bsd, stays, limit
+  def _hide(self, now, position, speed, gain=0.0, left_bsd=False, stays=False, keeps_up=False, limit=LIMIT_S):
+    self.ghost, self.since, self.gain, self.limit = [position, speed], now, gain, limit
+    self.left_bsd, self.stays, self.keeps_up = left_bsd, stays, keeps_up
 
   def update(self, now, v_ego, ahead, bsd, rear=0.0, front=0.0, lead=None, radar_ok=True):
     """ahead: (distance, relative speed[, distance to the side of our path]) of the cars seen in that lane; rear, front:
@@ -81,10 +85,10 @@ class HiddenCar:
       self.inside[0] = min(max(self.inside[0], BSD_FRONT_M - BSD_LENGTH_M), BSD_FRONT_M)
     if self.ghost and self.ghost[1] < v_ego:
       self.ghost[1] = min(self.ghost[1] + self.gain * elapsed, v_ego)
-    cars = [(d, v_ego + vr, abs(side[0]) if side else 0.0) for d, vr, *side in ahead
+    cars = [(d, v_ego + vr, abs(side[0]) if side else 0.0, d) for d, vr, *side in ahead
             if math.isfinite(d) and math.isfinite(vr) and 0.0 <= d < RANGE_M and v_ego + vr > STATIONARY_MPS]
     if 0.0 < front < CLOSE_M and not any(d < CLOSE_M for d, *_ in cars):
-      cars.append((front, self.car[1] if self.car else v_ego, 0.0))  # the front corner sees closer than the radar, without a speed
+      cars.append((front, self.car[1] if self.car else v_ego, 0.0, None))  # it sees closer than the radar, without a speed
     # Only a car that turns up close ahead has come out of the gap. Another one may well close in from farther ahead.
     lost, appeared = self._follow_car(now, elapsed, v_ego, min(cars, default=None), radar_ok)
     # Turning up close behind where no car was, it was beside us before. Right after a nearer one it is the next car.
@@ -103,7 +107,9 @@ class HiddenCar:
     if lost and lost[2] < AWAY_M and not self._moved_in_front(lost, lead):
       gain = (lost[1] - lost[3]) / TREND_S
       gain = gain if gain > TREND_MIN else 0.0
-      self._hide(now, lost[0], lost[1], gain, limit=LIMIT_S if gain or rear > 0.0 or v_ego - lost[1] < SURE_MPS else UNSURE_S)
+      slower = v_ego - lost[1]
+      self._hide(now, lost[0], lost[1], gain, keeps_up=slower <= 0.0 or slower ** 2 <= 2 * TAKE_UP_MPS2 * (lost[4] - BSD_FRONT_M),
+                 limit=LIMIT_S if gain or rear > 0.0 or slower < SURE_MPS else UNSURE_S)
     if bsd:
       flicker = self.left_bsd and now - self.since < BSD_FLICKER_S
       # Another car may light it while the hidden one cannot have got there yet.
@@ -123,7 +129,8 @@ class HiddenCar:
       if inside is None:
         inside = (BSD_FRONT_M, v_ego + BSD_LENGTH_M / max(now - self.bsd_since, 0.5))
       elif inside[0] > BSD_FRONT_M - BSD_LENGTH_M / 3 or inside[1] > v_ego + DRIFT_MPS:
-        inside = (BSD_FRONT_M, max(inside[1], v_ego))  # back out at the front, or we are the slower one by now
+        # Back out at the front, or we are the slower one by now: unless it was much slower than us a moment ago.
+        inside = (BSD_FRONT_M, max(inside[1], min(v_ego, inside[1] + TAKE_UP_MPS2 * (now - self.bsd_since))))
       self._hide(now, *inside, left_bsd=True, stays=inside[1] - v_ego < STAYS_MPS, limit=LIMIT_S if rear > 0.0 else UNSURE_S)
     self.bsd = bsd
 
@@ -141,7 +148,8 @@ class HiddenCar:
     if not same:
       driven = (nearest[1] - v_ego) * (now - self.since) if self.ghost else 0.0  # the radar may take a while to see it
       self.came_out = lost is None and min(nearest[0], nearest[0] - driven) < CLOSE_M and nearest[2] < AWAY_M
-    self.car, self.seen = [*nearest, before + (nearest[1] - before) * min(elapsed / TREND_S, 1.0)], now
+    measured = nearest[0] if nearest[3] is not None or not same else self.car[4]
+    self.car, self.seen = [*nearest[:3], before + (nearest[1] - before) * min(elapsed / TREND_S, 1.0), measured], now
     return lost, not same and self.came_out
 
   def _learn(self, v_ego, rear):
@@ -154,7 +162,7 @@ class HiddenCar:
       return
     slack = DRIFT_MPS * (now - self.since)
     # The sensors at the back would have reported it on the way there: as they did not, the car keeps up with us.
-    unreported = not self.left_bsd and v_ego - self.ghost[1] <= max(SURE_MPS, self.reports_mps)
+    unreported = self.keeps_up and not self.left_bsd and v_ego - self.ghost[1] <= max(SURE_MPS, self.reports_mps)
     behind = self.ghost[0] + slack < BEHIND_M and not unreported
     ahead = self.ghost[0] - slack > CLOSE_M and not self.stays
     if seen or behind or ahead or now - self.since > self.limit:

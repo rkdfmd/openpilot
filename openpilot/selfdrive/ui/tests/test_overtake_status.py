@@ -4,7 +4,7 @@ from types import SimpleNamespace
 import pytest
 
 pytest.importorskip("pyray")
-from openpilot.selfdrive.ui.onroad import overtake_status as mod  # noqa: E402
+from openpilot.selfdrive.ui.onroad import overtake_status as mod
 
 
 def test_status_is_read_from_the_road_name():
@@ -19,6 +19,7 @@ def test_status_is_read_from_the_road_name():
   assert mod.overtake_status("경부고속도로 OT:left") == "추월: 왼쪽 이동"
   assert mod.overtake_status("경부고속도로 OT:pass") == "추월 중"
   assert mod.overtake_status("경부고속도로 추월준비:오른쪽") == "추월 준비: 오른쪽"
+  assert mod.overtake_status("경부고속도로 추월중:느린차45m") == "추월 중: 느린차45m"
   assert mod.overtake_status("경부고속도로 OT:moveright") == "추월: 오른쪽 이동"
   assert mod.overtake_status("경부고속도로 추월완료:오른쪽차로유지") == "추월 완료: 오른쪽 차로 유지"
   assert mod.overtake_status("경부고속도로 추월완료:원래차로") == "추월 완료: 원래 차로 복귀"

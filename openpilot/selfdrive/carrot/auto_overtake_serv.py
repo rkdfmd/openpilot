@@ -142,7 +142,8 @@ class AutoOvertakeServMixin:
     if now - self.overtake_switch_time < SWITCH_SHOW_S:
       self.debugText += f" 자동추월:{'켜짐' if ao.switched_on else '꺼짐'}"
     elif out.status == "pass" and ao.return_reason is not None:
-      self.debugText += f" 복귀대기:{ao.return_reason}" if ao.return_reason else " 복귀준비"
+      waiting = "추월중" if ao.return_reason.startswith("느린차") else "복귀대기"
+      self.debugText += f" {waiting}:{ao.return_reason}" if ao.return_reason else " 복귀준비"
     elif out.status != "idle":
       self.debugText += f" OT:{out.status}"
     elif now < ao.ended_until and ao.ended_reason:
@@ -237,6 +238,7 @@ class AutoOvertakeServMixin:
       lead_status=bool(lead.status),
       lead_d=float(lead.dRel),
       lead_v=float(lead.vLead),
+      lead_radar=bool(lead.radar),
       right_rear_d=float(getattr(CS, "rightRearLongDist", 0.0)),
       left_front_d=float(getattr(CS, "leftLongDist", 0.0)),
       right_front_d=float(getattr(CS, "rightLongDist", 0.0)),
