@@ -156,7 +156,8 @@ class AutoOvertakeServMixin:
       if reason == REASON_LEFTMOST:
         self.debugText += f" 추월불가:{reason}"  # not something to wait for: there is no lane to the left
       else:
-        self.debugText += f" 추월대기:{reason}" if reason else f" 추월준비:{SIDE_NAMES[ao.side]}"  # which mirror to check
+        why_left = f"({ao.right_reason})" if ao.side == "left" and ao.right_reason else ""
+        self.debugText += f" 추월대기:{reason}" if reason else f" 추월준비:{SIDE_NAMES[ao.side]}{why_left}"  # which mirror to check
 
   def _overtake_speed_ratio(self, CS):
     """Real speed / displayed speed. The display counts whole km/h, which would move every speed limit up and down."""
