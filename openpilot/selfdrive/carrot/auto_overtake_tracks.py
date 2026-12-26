@@ -8,6 +8,7 @@ import math
 MAX_RANGE_M = 120.0
 RIGHT_FAR_M = 170.0             # before a move right look farther: the car will stay in that lane
 ONCOMING_RANGE_M = 70.0         # farther ones may only look adjacent on a curve
+ONCOMING_MAX_OFFSET_M = 4.6     # farther to the side it is on the other carriageway, behind the median
 ONCOMING_SPEED = -8.0
 STATIONARY_MPS = 3.0            # signs, bridges and guardrails: count only well inside the lane and at close range
 STATIONARY_RANGE_M = (15.0, 60.0)
@@ -29,8 +30,8 @@ def _path_left(path_x, path_y, d):
 
 
 def side_cars(points, path_x, path_y, v_ego, lead_d=None, lead_v=0.0):
-  """(left, right, right_more, seen): (dRel, vRel) of cars in the next lanes, more of them on the right (on the line or
-  far ahead) that matter only before moving there, and whether any real side track exists."""
+  """(left, right, right_more, seen): (dRel, vRel, offset) of cars in the next lanes, more of them on the right (on the
+  line or far ahead) that matter only before moving there, and whether any real side track exists."""
   left, right, more, seen = [], [], [], False
   if len(path_x) < 2 or len(path_x) != len(path_y):
     return (), (), (), False
@@ -41,7 +42,7 @@ def side_cars(points, path_x, path_y, v_ego, lead_d=None, lead_v=0.0):
     offset, v = y - _path_left(path_x, path_y, d), v_ego + v_rel
     if d > MAX_RANGE_M:
       if -MAX_OFFSET_M <= offset < -RIGHT_MIN_M and v > STATIONARY_MPS:
-        more.append((d, v_rel))
+        more.append((d, v_rel, offset))
       continue
     seen |= abs(offset) > RIGHT_MIN_M
     if not HUGGING_M < abs(offset) <= MAX_OFFSET_M:
@@ -49,11 +50,11 @@ def side_cars(points, path_x, path_y, v_ego, lead_d=None, lead_v=0.0):
     if abs(v) < STATIONARY_MPS and not (STATIONARY_RANGE_M[0] <= d <= STATIONARY_RANGE_M[1] and
                                         STATIONARY_OFFSET_M[0] <= abs(offset) <= STATIONARY_OFFSET_M[1]):
       continue
-    if v < ONCOMING_SPEED and d > ONCOMING_RANGE_M:
+    if v < ONCOMING_SPEED and (d > ONCOMING_RANGE_M or abs(offset) > ONCOMING_MAX_OFFSET_M):
       continue
     if abs(offset) <= RIGHT_MIN_M and lead_d is not None and abs(d - lead_d) < 6.0 and abs(v - lead_v) < 3.0:
       continue  # the car being passed
-    (left if offset > 0 else right if offset < -RIGHT_MIN_M else more).append((d, v_rel))
+    (left if offset > 0 else right if offset < -RIGHT_MIN_M else more).append((d, v_rel, offset))
   return tuple(left), tuple(right), tuple(more), seen
 
 

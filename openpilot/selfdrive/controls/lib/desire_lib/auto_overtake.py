@@ -6,11 +6,16 @@ only calls these methods from a handful of one-line hooks.
 carrot_serv (selfdrive/carrot/auto_overtake_serv.py) holds carrotCmd "OVERTAKE LEFT/RIGHT" in the shared command slot
 while it wants a lane change and releases it on the first laneChangeFinishing frame. The held request is honoured
 only while carrotMan is fresh and never on Tesla auto signals; every normal lane-change admission check still applies.
+
+Route-guided changes (ATC) get one more check here: no start next to a car that has just gone out of every sensor's view.
 """
+import time
+
 from openpilot.common.realtime import DT_MDL
 from openpilot.selfdrive.controls.lib.desire_lib.constants import (
   LaneChangeState, LaneChangeDirection, BLINKER_LEFT, BLINKER_RIGHT,
 )
+from openpilot.selfdrive.controls.lib.desire_lib.hidden_car import HiddenCar
 
 
 OVERTAKE_ARGS = ("LEFT", "RIGHT", "RIGHT_NOW")  # RIGHT_NOW: oncoming traffic, return without waiting for the indicator
@@ -26,6 +31,38 @@ class AutoOvertakeDesireMixin:
   overtake_flashes = 0          # complete flashes on the target side since then
   overtake_lit_frames = 0
   overtake_armed = False        # carrot_lane_change_count was armed by an AutoOvertake request
+  beside = None                 # (left, right) HiddenCar
+  nudge = 0.0                   # the driver steers: positive to the left
+
+  def _overtake_inputs(self, atc_valid, carstate, radarState):
+    """Every frame, before the lane change logic."""
+    self.carrot_fresh = bool(atc_valid)
+    self.nudge = getattr(carstate, "steeringTorque", 0.0) if getattr(carstate, "steeringPressed", False) else 0.0
+    if self.beside is None:
+      self.beside = (HiddenCar(), HiddenCar())
+    try:
+      lead = radarState.leadOne
+      ahead = (float(lead.dRel), float(lead.vLead)) if lead.status else None
+      now, v_ego = time.monotonic(), float(carstate.vEgo)
+      for car, name in zip(self.beside, ("left", "right"), strict=True):
+        if self.lane_change_state == LaneChangeState.laneChangeStarting:
+          car.reset()
+          continue
+        leads = (*getattr(radarState, "leadsLeft" if name == "left" else "leadsRight"),
+                 radarState.leadLeft if name == "left" else radarState.leadRight)
+        car.update(now, v_ego, [(float(l.dRel), float(l.vRel), float(l.dPath)) for l in leads if l.status],
+                   bool(getattr(carstate, name + "Blindspot")), float(getattr(carstate, name + "RearLongDist", 0.0)),
+                   float(getattr(carstate, name + "LongDist", 0.0)), ahead, self.carrot_fresh)
+    except (AttributeError, TypeError, ValueError):
+      self.beside = None  # unreadable: the checks of DesireHelper itself remain
+
+  def _route_blocked(self):
+    """A route-guided change waits while a car may be right beside us. The driver's nudge at the wheel starts it anyway,
+    and requests by voice or remote keep their own rules."""
+    if self.carrot_lane_change_count > 0 or self._auto_app_direction or self.beside is None:
+      return False
+    left = self.lane_change_direction == LaneChangeDirection.left
+    return self.beside[0 if left else 1].hidden and not (self.nudge > 0 if left else self.nudge < 0)
 
   def _overtake_lamp_output(self):
     """AutoBlinkerControl=2 with an indicator output this car may use; read once per lane change."""
@@ -39,8 +76,10 @@ class AutoOvertakeDesireMixin:
     The lamp comes from the car (carState.blinkerLamp), so a request that never lights it never moves: AutoOvertake
     times out and shows it. AutoBlinkerControl other than 2 keeps the previous start without the indicator.
     """
-    if driver_enabled or not self._overtake_requested(carrotMan):
+    if driver_enabled:
       return True
+    if not self._overtake_requested(carrotMan):
+      return not self._route_blocked()
     if not self.overtake_signalling:
       if not self._overtake_lamp_output():
         return True

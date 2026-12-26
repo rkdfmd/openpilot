@@ -4,13 +4,15 @@ Kept out of carrot_serv.py so upstream carrot-wip merges touch as few of its lin
 inherits this mixin and calls read_auto_overtake_params() and update_auto_overtake().
 
 AutoOvertake shares carrotMan's single command slot (carrotCmdIndex/carrotCmd/carrotArg): it holds
-"OVERTAKE LEFT/RIGHT/NONE" level-triggered for DesireHelper and writes one-shot "SPEED <kph>" for cruise.
+"OVERTAKE LEFT/RIGHT/NONE" level-triggered for DesireHelper and writes one-shot "BOOST <km/h>" for cruise.
 """
+import math
+
 from openpilot.selfdrive.carrot.auto_overtake import (
   DONE_LABELS, REASON_EXIT_NEAR, REASON_LEFTMOST, REASON_NO_SLOW_LEAD, SIDE_NAMES, AutoOvertake, OvertakeInput,
 )
 from openpilot.selfdrive.carrot.auto_overtake_button import OVERTAKE_ACTIVE_PARAM
-from openpilot.selfdrive.carrot.auto_overtake_tracks import side_cars
+from openpilot.selfdrive.carrot.auto_overtake_tracks import ONCOMING_SPEED, side_cars
 from openpilot.selfdrive.carrot.signal_road_policy import navi_motorway
 
 OVERTAKE_EXIT_GUARD_M = 2000.0
@@ -20,6 +22,8 @@ NEXT_LANE_MAX_M = 5.5
 CENTER_OFFSET_M = 1.0
 RIGHT_LANE_LOOK_M = 50.0  # the outer line is too uncertain farther ahead
 SWITCH_SHOW_S = 4.0
+RATIO_MIN_MPS = 8.0       # cars report 1.0 when they (almost) stand
+RATIO_FILTER = 0.01       # 5 s at 20 Hz
 OVERTAKE_DISABLED = (False, 5, 5, 10, 3, 0, False)
 
 
@@ -77,7 +81,7 @@ class AutoOvertakeServMixin:
     return bool(CS is not None and sm.valid['carState'] and getattr(CS, "canValid", False) and
                 (getattr(CS, "vehicleNaviControlledAccessRoad", False) or getattr(CS, "naviMotorway", False)))
 
-  def update_auto_overtake(self, sm, CS, now, highway, legacy_sdi_active, rear_camera_holding):
+  def update_auto_overtake(self, sm, CS, now, highway, legacy_sdi_active, rear_camera_holding, limit_kph=math.inf):
     """Called once per update_navi frame, right before _update_cmd()."""
     enforcement = bool(
       (legacy_sdi_active and self.xSpdType != 22) or rear_camera_holding or
@@ -89,7 +93,7 @@ class AutoOvertakeServMixin:
     exit_near = bool(
       atc_executing or
       (self.xTurnInfo in (1, 2, 3, 4, 6, 7, 8) and -50 < self.xDistToTurn < OVERTAKE_EXIT_GUARD_M))
-    self._update_auto_overtake(sm, CS, now, self._overtake_highway(sm, CS, now, highway), enforcement, exit_near)
+    self._update_auto_overtake(sm, CS, now, self._overtake_highway(sm, CS, now, highway), enforcement, exit_near, limit_kph)
     self._show_lane_mode(CS, now)
 
   def _show_lane_mode(self, CS, now):
@@ -103,7 +107,7 @@ class AutoOvertakeServMixin:
     if now - getattr(self, "lane_mode_time", -1e9) < SWITCH_SHOW_S:
       self.debugText += f" 차선모드:{'레인모드' if lane_mode else '레인리스'}"
 
-  def _update_auto_overtake(self, sm, CS, now, highway, enforcement, exit_near):
+  def _update_auto_overtake(self, sm, CS, now, highway, enforcement, exit_near, limit_kph=math.inf):
     if not hasattr(self, "auto_overtake"):
       self._init_auto_overtake()
     ao = self.auto_overtake
@@ -125,15 +129,15 @@ class AutoOvertakeServMixin:
         self._overtake_write("OVERTAKE", "NONE")
       return
     try:
-      inp = self._overtake_input(sm, CS, now, highway, enforcement, exit_near)
+      inp = self._overtake_input(sm, CS, now, highway, enforcement, exit_near, limit_kph)
     except (AttributeError, IndexError, TypeError, ValueError):
       inp = OvertakeInput(now=now)  # unreadable inputs: inactive, every gate closed
     out = ao.update(inp)
     effective = self.carrotArg if self.carrotCmd == "OVERTAKE" else "NONE"
     if out.lane != effective:
       self._overtake_write("OVERTAKE", out.lane)
-    elif out.speed_kph is not None:
-      self._overtake_write("SPEED", str(int(out.speed_kph)))
+    elif out.boost_kph is not None:
+      self._overtake_write("BOOST", str(int(out.boost_kph)))
     self.overtake_status = out.status
     if now - self.overtake_switch_time < SWITCH_SHOW_S:
       self.debugText += f" 자동추월:{'켜짐' if ao.switched_on else '꺼짐'}"
@@ -153,7 +157,15 @@ class AutoOvertakeServMixin:
       else:
         self.debugText += f" 추월대기:{reason}" if reason else f" 추월준비:{SIDE_NAMES[ao.side]}"  # which mirror to check
 
-  def _overtake_input(self, sm, CS, now, highway, enforcement, exit_near):
+  def _overtake_speed_ratio(self, CS):
+    """Real speed / displayed speed. The display counts whole km/h, which would move every speed limit up and down."""
+    ratio = float(getattr(CS, "vCluRatio", 1.0))
+    if float(CS.vEgo) > RATIO_MIN_MPS and 0.8 < ratio < 1.2:
+      before = getattr(self, "overtake_ratio", None)
+      self.overtake_ratio = ratio if before is None else before + (ratio - before) * RATIO_FILTER
+    return getattr(self, "overtake_ratio", None) or 1.0
+
+  def _overtake_input(self, sm, CS, now, highway, enforcement, exit_near, limit_kph=math.inf):
     if CS is None:
       return OvertakeInput(now=now)
     cc = sm['carControl']
@@ -166,15 +178,21 @@ class AutoOvertakeServMixin:
     probs = list(model.laneLineProbs)
     lead = radar.leadOne
 
-    def side_leads(leads, single, max_offset=float("inf")):
-      return tuple((float(l.dRel), float(l.vRel)) for l in (*leads, single)
-                   if l.status and not abs(float(l.dPath)) > max_offset)
+    def our_way(l):
+      """Oncoming cars count only from the raw tracks. These lists are measured from the model path: it bends into the
+      left lane during the change, and the cars behind the median would seem to come towards us in that lane."""
+      return l.status and not float(CS.vEgo) + float(l.vRel) < ONCOMING_SPEED
+
+    def side_leads(leads, max_offset=float("inf")):
+      return tuple((float(l.dRel), float(l.vRel), float(l.dPath)) for l in leads if our_way(l) and not abs(float(l.dPath)) > max_offset)
+
+    def no_offset(cars):
+      return tuple((d, v_rel) for d, v_rel, _ in cars)
 
     # A car hugging the line, or a slightly wrong path, leaves a next-lane car just inside the 1.8 m "centre" list.
-    hugging = [l for l in radar.leadsCenter if l.status and
+    hugging = [l for l in radar.leadsCenter if our_way(l) and
                not (lead.status and abs(float(l.dRel) - float(lead.dRel)) < 6.0 and abs(float(l.vLead) - float(lead.vLead)) < 3.0)]
-    left_leads = side_leads(radar.leadsLeft, radar.leadLeft)
-    left_leads += tuple((float(l.dRel), float(l.vRel)) for l in hugging if float(l.dPath) > CENTER_OFFSET_M)
+    left_cars = side_leads((*radar.leadsLeft, radar.leadLeft, *(l for l in hugging if float(l.dPath) > CENTER_OFFSET_M)))
 
     lines = model.laneLines
     has_lines = len(lines) >= 3 and len(lines[1].y) > 0 and len(lines[2].y) > 0
@@ -185,7 +203,9 @@ class AutoOvertakeServMixin:
       center_y = [(a + b) / 2 for a, b in zip(model.laneLines[1].y, model.laneLines[2].y, strict=True)]
     raw_left, raw_right, raw_more, raw_seen = side_cars(sm['liveTracks'].points, center_x, center_y, float(CS.vEgo),
                                                         float(lead.dRel) if lead.status else None, float(lead.vLead))
-    right_leads = side_leads(radar.leadsRight, radar.leadRight, NEXT_LANE_MAX_M) + raw_right
+    left_cars += raw_left
+    right_leads = side_leads((*radar.leadsRight, radar.leadRight), NEXT_LANE_MAX_M) + raw_right
+    right_cars = right_leads + raw_more + side_leads(l for l in hugging if float(l.dPath) < -CENTER_OFFSET_M)
     right_width = [b - a for x, a, b in zip(lines[2].x, lines[2].y, lines[3].y, strict=True) if x <= RIGHT_LANE_LOOK_M] if len(lines) >= 4 else []
 
     return OvertakeInput(
@@ -198,6 +218,8 @@ class AutoOvertakeServMixin:
       blinker_on=bool(CS.leftBlinker or CS.rightBlinker),
       v_ego=float(CS.vEgo),
       v_cruise_kph=float(CS.vCruise),
+      limit_kph=float(limit_kph),
+      speed_ratio=self._overtake_speed_ratio(CS),
       highway=bool(highway),
       lane=int(getattr(CS, "vehicleNaviCurrentLane", 0) or 0),
       lane_count=int(getattr(CS, "vehicleNaviLaneCount", 0) or 0),
@@ -216,12 +238,16 @@ class AutoOvertakeServMixin:
       lead_d=float(lead.dRel),
       lead_v=float(lead.vLead),
       right_rear_d=float(getattr(CS, "rightRearLongDist", 0.0)),
+      left_front_d=float(getattr(CS, "leftLongDist", 0.0)),
+      right_front_d=float(getattr(CS, "rightLongDist", 0.0)),
       bsd_ok=bool(getattr(CS, "tbtRearInputsAvailable", False)),
-      left_leads=left_leads + raw_left,
-      right_leads=right_leads,
-      right_cars=right_leads + raw_more + tuple((float(l.dRel), float(l.vRel)) for l in hugging if float(l.dPath) < -CENTER_OFFSET_M),
-      left_near=raw_left,
-      right_near=raw_right,
+      left_leads=no_offset(left_cars),
+      right_leads=no_offset(right_leads),
+      right_cars=no_offset(right_cars),
+      left_near=no_offset(raw_left),
+      right_near=no_offset(raw_right),
+      left_beside=left_cars,
+      right_beside=right_cars,
       # Stock SCC (track 0) and vision see only the car ahead; a side list built from them proves nothing.
       side_radar=raw_seen or any(l.status and l.radarTrackId > 0 for l in (*radar.leadsLeft, *radar.leadsRight)),
       radar_ok=bool(radar_ok),

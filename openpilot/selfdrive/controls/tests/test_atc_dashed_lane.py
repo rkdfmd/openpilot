@@ -79,7 +79,11 @@ def test_dashed_waits_for_safety_then_rechecks_without_another_line_edge(drive, 
   drive.step(40)
   drive.cs.rightLaneLine = line
   assert drive.step(40) == LCS.preLaneChange
+  if block == 'object':  # lfa2: it drives off; one that only goes out of view may still be beside us (test_hidden_car.py)
+    drive.radar.leadsRight = [{'status': True, 'dRel': 9.0, 'vRel': 8.0, 'vLead': 28.0, 'dPath': 2.0, 'radarTrackId': 1}]
+    drive.step(2)
   drive.radar.leadsRight = []
+  drive.cs.rightRearLongDist = 8.0 if block == 'bsd' else 0.0  # lfa2: and this one has fallen back
   drive.radar.radarErrors.radarFault = False
   drive.cs.rightBlindspot = drive.cs.tbtRightRearBlocked = False
   drive.md.laneLines[3].y = [5.4] * 33
@@ -501,3 +505,43 @@ def test_atc_wait_distinguishes_neutral_kick_lamp_from_driver_tap(drive, manual)
   drive.cs.turnSignalDriverDirection = 0
   drive.cs.rightLaneLine = 10
   assert drive.step(5) == (LCS.laneChangeStarting if manual else LCS.preLaneChange)
+
+
+def _car_beside(drive, seconds=1.0):  # lfa2: lost by the front radar at 4 m, never reported by the blind-spot sensor
+  drive.radar.leadsRight = [{'status': True, 'dRel': 4.0, 'vRel': 0.0, 'vLead': 20.0, 'dPath': 3.4, 'radarTrackId': 1}]
+  drive.step(10)
+  drive.radar.leadsRight = []
+  drive.cs.rightLaneLine = 10
+  drive.step(round(seconds / 0.05))
+
+
+def test_route_change_waits_for_a_car_that_went_out_of_view_beside_us(drive):
+  _car_beside(drive, 20.0)
+  assert drive.h.lane_change_state == LCS.preLaneChange
+  drive.cs.rightBlindspot = True  # it falls back at last
+  drive.step(20)
+  drive.cs.rightBlindspot, drive.cs.rightRearLongDist = False, 8.0
+  assert drive.step(60) == LCS.laneChangeStarting
+
+
+def test_route_change_starts_late_rather_than_never(drive):
+  _car_beside(drive, 55.0)
+  assert drive.h.lane_change_state == LCS.preLaneChange
+  assert drive.step(200) == LCS.laneChangeStarting
+
+
+@pytest.mark.parametrize('torque', [-200.0, 200.0])
+def test_driver_nudge_to_the_right_starts_the_route_change_anyway(drive, torque):
+  _car_beside(drive)
+  drive.cs.steeringPressed, drive.cs.steeringTorque = True, torque
+  drive.step(1)
+  assert (drive.h.lane_change_state == LCS.laneChangeStarting) == (torque < 0)
+
+
+def test_driver_indicator_and_remote_requests_keep_their_own_rules(drive):
+  _car_beside(drive)
+  drive.h.carrot_lane_change_count = 4
+  assert not drive.h._route_blocked()
+  drive.h.carrot_lane_change_count = 0
+  assert drive.h._route_blocked()
+  assert drive.h._overtake_signalled(True, drive.nav) and not drive.h._overtake_signalled(False, drive.nav)

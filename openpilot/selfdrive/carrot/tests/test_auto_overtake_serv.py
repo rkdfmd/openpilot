@@ -90,7 +90,7 @@ def test_hold_release_and_boost_through_the_command_slot():
   mv.meta.laneChangeDirection = 'none'
   rs.leadOne.status = False
   now = run(serv, sm, cs, now, 12)
-  assert (serv.carrotCmd, serv.carrotArg) == ('SPEED', '110')
+  assert (serv.carrotCmd, serv.carrotArg) == ('BOOST', '10')
   # A foreign (app) command is not overwritten.
   serv.carrotCmdIndex, serv.carrotCmd, serv.carrotArg = 5, 'DISPLAY', 'MAP'
   cs.vCruise = 110
@@ -138,7 +138,7 @@ def test_enforcement_and_exit_guards():
   seen = []
 
   class S(NaviState, Serv):
-    def _update_auto_overtake(self, sm, CS, now, highway, enforcement, exit_near):
+    def _update_auto_overtake(self, sm, CS, now, highway, enforcement, exit_near, limit_kph):
       seen.append((enforcement, exit_near))
 
   cs, sm, _, _ = make_inputs()
@@ -150,6 +150,34 @@ def test_enforcement_and_exit_guards():
   s.atcType, s.xTurnInfo, s.xDistToTurn = "", 7, 1500
   s.update_auto_overtake(sm, cs, 1.0, True, True, False)
   assert seen == [(False, False), (True, False), (False, True), (True, True)]
+
+
+def test_the_display_offset_reaches_the_decision():
+  cs, sm, _, _ = make_inputs()
+  serv = Serv()
+  serv._init_auto_overtake()
+
+  def ratio():
+    return round(serv._overtake_input(sm, cs, 100.0, True, False, False).speed_ratio, 3)
+
+  cs.vCluRatio = 0.0
+  assert ratio() == 1.0  # the car does not report it
+  cs.vCluRatio = 0.96
+  assert ratio() == 0.96
+  for i in range(200):  # the display toggles between two whole numbers
+    cs.vCluRatio = 0.955 if i % 2 else 0.965
+    assert abs(ratio() - 0.96) < 0.0011
+  cs.vCluRatio, cs.vEgo = 1.0, 2.0
+  assert abs(ratio() - 0.96) < 0.0011  # standing still says nothing
+
+
+def test_the_navigation_limit_reaches_the_decision():
+  """The lead drives 88 and the set speed is 100, but a section camera allows 90."""
+  for limit, reason in ((250, " 추월대기:앞차확인3초"), (90, "")):
+    cs, sm, _, _ = make_inputs()
+    s = type("S", (NaviState, Serv), {})()
+    s.update_auto_overtake(sm, cs, 100.0, True, False, False, limit)
+    assert s.debugText == reason, limit
 
 
 def test_block_reason_is_shown_only_behind_a_slow_lead():
@@ -223,7 +251,7 @@ def test_return_status_is_shown_while_passing():
   cs, sm, _, _ = make_inputs()
   serv = Serv()
   serv._init_auto_overtake()
-  out = type("Out", (), {"lane": "NONE", "speed_kph": None, "status": "pass"})()
+  out = type("Out", (), {"lane": "NONE", "boost_kph": None, "status": "pass"})()
   serv.auto_overtake.update = lambda inp: out
   for reason, text in ((None, " OT:pass"), ("오른쪽차량", " 복귀대기:오른쪽차량"), ("", " 복귀준비")):
     serv.debugText, serv.auto_overtake.return_reason = "", reason
@@ -241,6 +269,7 @@ def test_exit_ramp_and_guardrail_are_not_in_the_next_lane():
   serv._init_auto_overtake()
   inp = serv._overtake_input(sm, cs, 100.0, True, False, False)
   assert inp.right_leads == ((60.0, -1.0),) and inp.side_radar
+  assert [(d, vr, round(side, 1)) for d, vr, side in inp.right_beside] == [(60.0, -1.0, -3.6)]
 
 
 def test_accelerator_and_guidance_source_do_not_end_a_running_pass():
@@ -332,6 +361,22 @@ def test_front_radar_track_of_a_much_slower_left_car_stops_the_pass():
   serv = Serv()
   run(serv, sm, cs, 100.0, 200)
   assert serv.carrotCmd == "" and serv.auto_overtake.block_reason == "왼쪽차로느림"
+
+
+def test_only_an_oncoming_car_in_the_next_lane_counts():
+  """During the change the model path is already in the left lane, 3.5 m closer to the cars behind the median."""
+  for y, d, blocked in ((3.4, 60, True), (3.4, 100, False), (5.2, 60, False), (8.6, 60, False), (-3.4, 60, False)):
+    cs, sm, rs, mv = make_inputs()
+    mv.position.y = [-3.5, -3.5, -3.5]
+    lines = mv.init('laneLines', 4)
+    for line, offset in zip(lines, (-5.25, -1.75, 1.75, 5.25), strict=True):
+      line.x, line.y = [0.0, 60.0, 120.0], [offset] * 3
+    add_tracks(sm, [(d, y, -100, 'frontRadar')])
+    rs.leadsLeft[0].dRel, rs.leadsLeft[0].vRel, rs.leadsLeft[0].dPath = d, (-100 - 90) / 3.6, y - 3.5
+    serv = Serv()
+    now = run(serv, sm, cs, 100.0, 20)
+    assert (serv.auto_overtake.oncoming_until > now) is blocked, (y, d)
+    assert bool(serv._overtake_input(sm, cs, now, True, False, False).left_leads) is blocked
 
 
 def test_raw_tracks_follow_the_curve_and_skip_scc_clutter_and_the_lead():

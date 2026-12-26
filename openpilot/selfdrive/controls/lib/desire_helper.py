@@ -510,7 +510,7 @@ class DesireHelper(AutoOvertakeDesireMixin):
              indicator_valid=False, indicator_curvature=None, assistant_valid=False, turn_hold_allowed=False, turn_pose=None,
              indicator_yaw_rate=None, atc_valid=False):
     self.frame += 1
-    self.carrot_fresh = bool(atc_valid)  # lfa2 AutoOvertake
+    self._overtake_inputs(atc_valid, carstate, radarState)  # lfa2 AutoOvertake
     self._update_params_periodic()
     if self.boundary_indicator_supported:
       indicator_now = time.monotonic()

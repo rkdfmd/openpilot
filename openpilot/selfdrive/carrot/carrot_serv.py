@@ -2214,7 +2214,7 @@ class CarrotServ(AutoOvertakeServMixin):
     left_sec = 100 if navigation_source_changed or speed_countdown_rearmed or turn_countdown_rearmed else min(left_spd_sec, left_tbt_sec)
     self._update_countdown_alert(left_sec, source, v_ego_kph)
 
-    self.update_auto_overtake(sm, CS, time.monotonic(), atc_highway, legacy_sdi_active, rear_camera_holding)  # lfa2
+    self.update_auto_overtake(sm, CS, time.monotonic(), atc_highway, legacy_sdi_active, rear_camera_holding, desired_speed)  # lfa2
     self._update_cmd()
     msg = messaging.new_message('carrotMan')
     msg.valid = True

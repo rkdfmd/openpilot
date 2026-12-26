@@ -34,13 +34,13 @@ def lane_two(**kw):
 
 
 def run(ao, inp, seconds):
-  speeds, out = [], None
+  boosts, out = [], None
   for _ in range(int(round(seconds / DT))):
     inp = replace(inp, now=inp.now + DT)
     out = ao.update(inp)
-    if out.speed_kph is not None:
-      speeds.append(out.speed_kph)
-  return out, speeds, inp
+    if out.boost_kph is not None:
+      boosts.append(out.boost_kph)
+  return out, boosts, inp
 
 
 def drive(ao, metres=3100.0, **kw):
@@ -80,9 +80,9 @@ def test_free_right_lane_takes_one_change_and_no_return():
   assert ao.ended_reason == "오른쪽차로유지"
   seen = set()
   for _ in range(60):
-    out, speeds, inp = run(ao, inp, 1.0)
+    out, boosts, inp = run(ao, inp, 1.0)
     seen.add(out.lane)
-    assert speeds == []  # no boost either
+    assert boosts == []  # no boost either
   assert seen == {"NONE"} and ao.state == IDLE
 
 
@@ -189,8 +189,9 @@ def test_known_right_lane_is_remembered_through_a_pass_on_the_left():
   assert ao.state == PASSING and ao.right_lane.remaining > 2900.0
   inp = replace(inp, **FREE_ROAD, right_cars=(), right_leads=((20.0, -3.0),))
   _, _, inp = run(ao, inp, 1.0)
-  for right_leads in (((5.0, -3.0),), ()):
-    out, _, inp = run(ao, replace(inp, right_leads=right_leads), 4.0)
+  for change, seconds in (({"right_leads": ((5.0, -3.0),)}, 1.0), ({"right_leads": (), "right_bsd": True}, 5.0),
+                          ({"right_bsd": False, "right_rear_d": 8.0}, 0.5), ({"right_rear_d": 24.9}, 5.5)):
+    out, _, inp = run(ao, replace(inp, **change), seconds)
   assert out.lane == "RIGHT" and ao.state == CHANGE_RIGHT
   _, inp = cross(ao, inp, "right")
   assert ao.state == IDLE and ao.right_lane.remaining == 0.0 and ao.right_lane.in_use
@@ -203,8 +204,8 @@ def test_held_up_again_goes_back_left_to_the_own_lane_and_stays():
   assert out.lane == "LEFT"
   out, inp = cross(ao, inp, "left")
   assert ao.state == IDLE and ao.ended_reason == "원래차로"
-  out, speeds, _ = run(ao, replace(inp, **FREE_ROAD, right_line_raw=10), 60.0)
-  assert out.lane == "NONE" and speeds == [] and ao.state == IDLE
+  out, boosts, _ = run(ao, replace(inp, **FREE_ROAD, right_line_raw=10), 60.0)
+  assert out.lane == "NONE" and boosts == [] and ao.state == IDLE
 
 
 @pytest.mark.parametrize("why", ["driver changed lanes", "lines were unclear", "leftmost lane after all"])
@@ -243,7 +244,8 @@ def test_never_left_right_in_front_of_a_car_passed_on_its_right():
   inp = moved_right(ao)
   for d in (30.0, 20.0, 10.0, 4.0):  # the slower car in the lane to the left, 20 km/h slower than us
     _, _, inp = run(ao, replace(inp, left_leads=((d, -20 * KPH),)), 1.0)
-  _, _, inp = run(ao, replace(inp, left_leads=()), 8.0)
+  for change, seconds in (({"left_leads": (), "left_bsd": True}, 2.0), ({"left_bsd": False, "left_rear_d": 8.0}, 0.5), ({"left_rear_d": 24.9}, 5.5)):
+    _, _, inp = run(ao, replace(inp, **change), seconds)
   assert 40.0 < ao.passed_car.gap < 50.0
   out, _, inp = run(ao, replace(inp, **SLOW_LEAD), 20.0)  # held up at 90 km/h: it is 10 km/h slower still
   assert out.lane == "NONE" and ao.block_reason.startswith("지나온차")

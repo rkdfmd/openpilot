@@ -4,7 +4,7 @@ from dataclasses import replace
 import pytest
 
 from openpilot.selfdrive.carrot.auto_overtake import (
-  AutoOvertake, OvertakeInput, IDLE, CHANGE_LEFT, PASSING, CHANGE_RIGHT,
+  AutoOvertake, OvertakeInput, IDLE, CHANGE_LEFT, PASSING, CHANGE_RIGHT, REASON_NO_SLOW_LEAD,
   LC_OFF, LC_PRE, LC_STARTING, LC_FINISHING, ONCOMING_LOCKOUT_S,
 )
 
@@ -31,14 +31,14 @@ def make(enforcement_mode=0, boost=10):
 
 
 def run(ao, inp, seconds):
-  """Step a constant input; returns the last output and every speed command issued."""
-  speeds, out = [], None
+  """Step a constant input; returns the last output and every boost command issued (0 ends it)."""
+  boosts, out = [], None
   for _ in range(int(round(seconds / DT))):
     inp = replace(inp, now=inp.now + DT)
     out = ao.update(inp)
-    if out.speed_kph is not None:
-      speeds.append(out.speed_kph)
-  return out, speeds, inp
+    if out.boost_kph is not None:
+      boosts.append(out.boost_kph)
+  return out, boosts, inp
 
 
 def start_overtake(ao):
@@ -49,9 +49,18 @@ def start_overtake(ao):
 
 def boost(ao, inp):
   """Run until the boost command, then reflect it in the set speed as cruise.py does."""
-  out, speeds, inp = run(ao, inp, 0.5)
-  assert speeds == [110]
+  out, boosts, inp = run(ao, inp, 0.5)
+  assert boosts == [10]
   return replace(inp, v_cruise_kph=110.0)
+
+
+def fall_back(ao, inp, v_rel=-4.0, start=12.0):
+  """A slower car on the right runs alongside: out of the front radar's view, into the blind spot, out behind us."""
+  d = start
+  while d > -16.0:
+    d += v_rel * DT
+    out, _, inp = run(ao, replace(inp, right_leads=((d, v_rel),) if d > 3.5 else (), right_bsd=d < -1.5), DT)
+  return out, replace(inp, right_leads=(), right_bsd=False)
 
 
 def complete_change(ao, inp, direction):
@@ -70,9 +79,8 @@ def test_full_overtake_boosts_returns_and_restores():
   inp = boost(ao, replace(inp, lead_status=False, right_leads=((30.0, -3.0),)))
 
   # The passed car runs alongside (right BSD on), then falls behind.
-  out, _, inp = run(ao, replace(inp, right_leads=((5.0, -3.0),), right_bsd=True), 2.0)
+  out, inp = fall_back(ao, inp)
   assert ao.state == PASSING and out.lane == "NONE"
-  inp = replace(inp, right_leads=(), right_bsd=False)
   out, _, inp = run(ao, inp, 2.8)
   assert out.lane == "NONE"  # return delay 3 s
   out, _, inp = run(ao, inp, 0.4)
@@ -80,8 +88,8 @@ def test_full_overtake_boosts_returns_and_restores():
 
   out, inp = complete_change(ao, inp, "right")
   assert ao.state == IDLE and out.lane == "NONE"
-  out, speeds, inp = run(ao, inp, 1.0)
-  assert speeds == [100]
+  out, boosts, inp = run(ao, inp, 1.0)
+  assert boosts == [0]
 
 
 def test_yellow_blue_solid_or_unknown_left_line_never_starts():
@@ -160,13 +168,13 @@ def test_enforcement_modes():
   out, _, _ = run(ao, eligible(enforcement=True), 10.0)
   assert out.lane == "NONE"
 
-  for mode, expected in ((1, []), (2, [110])):
+  for mode, expected in ((1, []), (2, [10])):
     ao = make(enforcement_mode=mode)
     out, _, inp = run(ao, eligible(enforcement=True), 5.2)
     assert out.lane == "LEFT", mode
     out, inp = complete_change(ao, inp, "left")
-    out, speeds, inp = run(ao, inp, 1.0)
-    assert speeds == expected, mode
+    out, boosts, inp = run(ao, inp, 1.0)
+    assert boosts == expected, mode
 
 
 def test_entering_enforcement_zone_drops_the_boost():
@@ -174,16 +182,16 @@ def test_entering_enforcement_zone_drops_the_boost():
   inp = start_overtake(ao)
   out, inp = complete_change(ao, inp, "left")
   inp = boost(ao, replace(inp, lead_status=False))
-  out, speeds, inp = run(ao, replace(inp, enforcement=True), 1.5)
-  assert speeds == [100] and ao.state == PASSING
+  out, boosts, inp = run(ao, replace(inp, enforcement=True), 1.5)
+  assert boosts == [0] and ao.state == PASSING
 
 
 def test_cancelled_left_change_aborts_without_boost():
   ao = make()
   inp = start_overtake(ao)
   out, _, inp = run(ao, replace(inp, lc_state=LC_STARTING, lc_dir="left"), 1.0)
-  out, speeds, inp = run(ao, replace(inp, lc_state=LC_OFF, lc_dir="none"), 1.0)
-  assert ao.state == IDLE and out.lane == "NONE" and speeds == []
+  out, boosts, inp = run(ao, replace(inp, lc_state=LC_OFF, lc_dir="none"), 1.0)
+  assert ao.state == IDLE and out.lane == "NONE" and boosts == []
   out, _, inp = run(ao, inp, 30.0)
   assert out.lane == "NONE"  # abort cooldown
 
@@ -216,21 +224,27 @@ def test_driver_brake_while_passing_restores_set_speed():
   out, inp = complete_change(ao, inp, "left")
   inp = boost(ao, replace(inp, lead_status=False))
   inp = replace(inp, brake_pressed=True, active=False)
-  out, speeds, inp = run(ao, inp, 1.5)
-  assert ao.state == PASSING and speeds == [100] and ao.return_reason == "브레이크"
+  out, boosts, inp = run(ao, inp, 1.5)
+  assert ao.state == PASSING and boosts == [0] and ao.return_reason == "브레이크"
   out, _, _ = run(ao, inp, 9.0)
   assert ao.state == IDLE and ao.ended_reason
 
 
-def test_driver_set_speed_change_is_kept():
+def test_driver_set_speed_is_the_one_to_come_back_to():
+  """The raised speed is no measure for the traffic on the right; one that the driver lowers counts at once."""
   ao = make()
   inp = start_overtake(ao)
   out, inp = complete_change(ao, inp, "left")
-  inp = boost(ao, replace(inp, lead_status=False))
-  out, _, inp = run(ao, inp, 1.5)
-  inp = replace(inp, v_cruise_kph=120.0, active=False)
-  out, speeds, inp = run(ao, inp, 11.0)
-  assert ao.state == IDLE and speeds == []
+  inp = boost(ao, replace(inp, lead_status=False, right_leads=((50.0, 5.0),)))
+  out, _, inp = run(ao, inp, 0.1)
+  assert ao.own_kph == ao.reference_kph == 100.0
+  out, _, inp = run(ao, replace(inp, v_cruise_kph=120.0), 0.1)  # an accelerator tap: the boost stays on top of 110
+  assert ao.own_kph == 110.0
+  out, _, inp = run(ao, replace(inp, v_cruise_kph=90.0), 0.1)
+  assert ao.own_kph == 90.0
+  # ended exactly once, whatever the driver did: cruise.py knows whether there is anything to restore
+  out, boosts, inp = run(ao, replace(inp, active=False), 11.0)
+  assert ao.state == IDLE and boosts == [0]
 
 
 def test_no_automatic_return_over_solid_line_however_long():
@@ -239,13 +253,13 @@ def test_no_automatic_return_over_solid_line_however_long():
   out, inp = complete_change(ao, inp, "left")
   inp = boost(ao, replace(inp, lead_status=False, right_line_raw=11))
   out, _, inp = run(ao, replace(inp, right_bsd=True), 2.0)
-  out, speeds, inp = run(ao, replace(inp, right_bsd=False), 40.0)
+  out, boosts, inp = run(ao, replace(inp, right_bsd=False), 40.0)
   assert ao.state == PASSING and ao.return_reason == "오른쪽차선11"
-  out, speeds, inp = run(ao, inp, 80.0)
-  assert speeds[-1:] == [100]  # the raised set speed ends after two minutes, the return is never forgotten
+  out, boosts, inp = run(ao, inp, 80.0)
+  assert boosts[-1:] == [0]  # the raised set speed ends after two minutes, the return is never forgotten
   inp = replace(inp, v_cruise_kph=100.0)
-  out, speeds, inp = run(ao, inp, 300.0)
-  assert ao.state == PASSING and out.lane == "NONE" and speeds == [] and ao.return_reason == "오른쪽차선11"
+  out, boosts, inp = run(ao, inp, 300.0)
+  assert ao.state == PASSING and out.lane == "NONE" and boosts == [] and ao.return_reason == "오른쪽차선11"
   out, _, _ = run(ao, replace(inp, right_line_raw=10), 2.5)
   assert out.lane == "RIGHT"
 
@@ -258,8 +272,48 @@ def test_radar_track_alongside_counts_as_passed():
   for d in (30.0, 20.0, 10.0, 6.0):
     out, _, inp = run(ao, replace(inp, right_leads=((d, -3.0),)), 0.5)
   assert ao.state == PASSING
-  out, _, inp = run(ao, replace(inp, right_leads=()), 3.2)
+  # The blind-spot sensor may never report a car that we overtake: it is behind us only once we had the time to pass it.
+  out, _, inp = run(ao, replace(inp, right_leads=()), 7.0)
+  assert ao.state == PASSING and ao.return_reason == "오른쪽옆차확인"
+  out, _, inp = run(ao, inp, 3.5)
   assert ao.state == CHANGE_RIGHT and out.lane == "RIGHT"
+
+
+@pytest.mark.parametrize("speed,reports", [(-0.3, 0.0), (0.0, 0.0), (0.3, 0.0), (-3.0, 4.0)])
+def test_no_return_next_to_a_car_that_no_sensor_shows(speed, reports):
+  """It is lost by the front radar and never reaches the blind spot: it drives beside our front half at our speed."""
+  ao, inp = in_left_lane()
+  ao.beside["right"].reports_mps = reports  # the blind-spot sensor of this car does report cars that we overtake this fast
+  _, _, inp = run(ao, replace(inp, right_leads=((4.0, speed),)), 1.0)
+  out, _, inp = run(ao, replace(inp, right_leads=()), 29.0)
+  assert ao.state == PASSING and out.lane == "NONE" and ao.return_reason == "오른쪽옆차확인"
+  out, _, _ = run(ao, replace(inp, right_bsd=True), 5.0)  # it falls back at last
+  assert ao.return_reason == "오른쪽BSD"
+  out, _, _ = run(ao, replace(inp, right_rear_d=8.0), 0.1)
+  assert not ao.beside["right"].hidden and out.lane == "NONE"
+
+
+@pytest.mark.parametrize("side", ["left", "right"])
+def test_no_start_next_to_a_car_that_no_sensor_shows(side):
+  ao = make()
+  _, _, inp = run(ao, eligible(**{f"{side}_leads": ((5.0, 0.2),)}), 3.0)
+  _, _, inp = run(ao, replace(inp, left_leads=(), right_leads=()), 4.0 if side == "right" else 15.0)
+  if side == "left":
+    assert ao.state == IDLE and ao.block_reason == "왼쪽옆차확인"
+    out, _, _ = run(ao, replace(inp, left_leads=((9.0, 5.0),)), 0.1)
+    assert ao.block_reason == "왼쪽차량" and out.lane == "NONE"  # there it is
+  else:
+    assert ao.beside["right"].hidden and ao.state == CHANGE_LEFT  # only the side we move to matters
+
+
+def test_request_is_withdrawn_while_signalling_when_a_car_beside_us_goes_out_of_view():
+  ao = make()
+  inp = replace(start_overtake(ao), lc_state=LC_PRE, lc_dir="left")
+  _, _, inp = run(ao, inp, 1.0)
+  assert ao.lane == "LEFT"
+  ao.beside["left"]._hide(inp.now, 2.0, inp.v_ego)
+  out, _, _ = run(ao, inp, 0.1)
+  assert out.lane in WITHDRAWN and ao.state == IDLE
 
 
 def test_slow_car_ahead_on_the_right_holds_the_return():
@@ -287,14 +341,58 @@ def test_foreign_command_slot_write_aborts():
   assert ao.state == IDLE and out.lane == "NONE"
 
 
-def test_boost_that_never_took_effect_is_not_restored():
+def test_a_control_dropout_ends_the_boost_after_a_second():
   ao = make()
   inp = start_overtake(ao)
   out, inp = complete_change(ao, inp, "left")
-  out, speeds, inp = run(ao, replace(inp, lead_status=False), 0.5)
-  assert speeds == [110]
-  out, speeds, inp = run(ao, replace(inp, active=False), 3.0)  # set speed stayed 100
-  assert ao.state == PASSING and speeds == []
+  inp = boost(ao, replace(inp, lead_status=False))
+  out, boosts, inp = run(ao, replace(inp, active=False), 0.8)
+  assert boosts == []
+  out, boosts, inp = run(ao, inp, 1.0)
+  assert ao.state == PASSING and boosts == [0]
+
+
+def test_a_lead_at_the_speed_limit_does_not_hold_us_up():
+  """Section control at 90 km/h, set speed 110: there is nothing to gain behind a car that drives 88."""
+  ao = make()
+  inp = eligible(v_cruise_kph=110.0, limit_kph=90.0, v_ego=85 * KPH, lead_v=88 * KPH)
+  out, _, inp = run(ao, inp, 20.0)
+  assert ao.state == IDLE and out.lane == "NONE" and ao.block_reason == REASON_NO_SLOW_LEAD
+  out, _, inp = run(ao, replace(inp, v_ego=75 * KPH, lead_v=74 * KPH), 5.2)  # one that is slower than the limit does
+  assert ao.state == CHANGE_LEFT and out.lane == "LEFT"
+
+
+def test_the_displayed_set_speed_is_not_the_real_speed():
+  """A car that shows 4 % too much drives 105.6 at a set speed of 110: a lead at 104 does not hold it up."""
+  for ratio, v, lead_v, expected in ((0.96, 104.0, 104.0, IDLE), (0.96, 101.0, 101.0, CHANGE_LEFT), (1.0, 104.0, 104.0, CHANGE_LEFT),
+                                     (1.0, 105.4, 105.4, CHANGE_LEFT), (1.0, 106.0, 106.0, IDLE)):  # shows 105, 106
+    ao = make()
+    run(ao, eligible(v_cruise_kph=110.0, speed_ratio=ratio, v_ego=v * KPH, lead_v=lead_v * KPH), 5.2)
+    assert ao.state == expected, (ratio, lead_v)
+
+
+def test_a_car_on_the_right_as_fast_as_we_drive_does_not_hold_the_return():
+  """Set speed 100 with a 4 % display offset is 96 km/h: a car there at 96 is no slower car still to be passed."""
+  for ratio, state in ((1.0, PASSING), (0.96, CHANGE_RIGHT)):
+    ao = make(boost=0)
+    inp = start_overtake(ao)
+    out, inp = complete_change(ao, inp, "left")
+    inp = replace(inp, lead_status=False, speed_ratio=ratio, v_ego=96 * KPH, right_leads=((70.0, 0.0),))
+    out, _, inp = run(ao, inp, 12.0)
+    assert ao.state == state, ratio
+
+
+def test_cars_at_the_speed_limit_on_the_right_do_not_hold_the_return():
+  """They cannot be left behind while the limit lasts, so waiting for that kept the car in the passing lane."""
+  for limit_kph, state in ((200.0, PASSING), (90.0, CHANGE_RIGHT)):
+    ao = make(boost=0)
+    inp = start_overtake(ao)
+    out, inp = complete_change(ao, inp, "left")
+    inp = replace(inp, lead_status=False, limit_kph=limit_kph, v_ego=89 * KPH, right_leads=((70.0, 0.0),))
+    out, _, inp = run(ao, inp, 9.0)
+    assert ao.state == PASSING and ao.return_reason == "느린차70m"  # a curve slows only us, and is over soon
+    out, _, inp = run(ao, inp, 9.0)
+    assert ao.state == state, limit_kph
 
 
 def lane_requests(ao, inp, phases):
@@ -319,8 +417,9 @@ def test_lane_three_passes_in_lane_two_and_returns_to_lane_three():
       (LC_PRE, "left", 0.5, {}), (LC_STARTING, "left", 2.0, {}), (LC_FINISHING, "left", 1.0, {}),
       # now in lane 2: the passed car appears ahead right, runs alongside (BSD) and falls behind
       (LC_OFF, "none", 1.0, {**passing, "lane": lane and 2, "right_leads": ((25.0, -3.0),)}),
-      (LC_OFF, "none", 2.0, {"right_leads": ((4.0, -3.0),), "right_bsd": True}),
-      (LC_OFF, "none", 3.2, {"right_leads": (), "right_bsd": False}),
+      (LC_OFF, "none", 1.0, {"right_leads": ((4.0, -3.0),)}),
+      (LC_OFF, "none", 5.5, {"right_leads": (), "right_bsd": True}),
+      (LC_OFF, "none", 3.2, {"right_bsd": False}),
       (LC_PRE, "right", 0.5, {}), (LC_STARTING, "right", 2.0, {}), (LC_FINISHING, "right", 1.0, {}),
       (LC_OFF, "none", 30.0, {"lane": lane and 3}),
     ])
@@ -345,25 +444,25 @@ def test_return_cancelled_by_blind_spot_waits_and_tries_again():
   inp = start_overtake(ao)
   out, inp = complete_change(ao, inp, "left")
   inp = boost(ao, replace(inp, lead_status=False))
-  out, _, inp = run(ao, replace(inp, right_bsd=True), 1.0)
-  out, _, inp = run(ao, replace(inp, right_bsd=False), 3.2)
+  _, inp = fall_back(ao, inp)
+  out, _, inp = run(ao, inp, 3.2)
   assert ao.state == CHANGE_RIGHT
   out, _, inp = run(ao, replace(inp, lc_state=LC_STARTING, lc_dir="right"), 0.5)
   # DesireHelper cancels the return when the right blind spot lights before the crossing.
-  out, speeds, inp = run(ao, replace(inp, lc_state=LC_OFF, lc_dir="none", right_bsd=True), 1.5)
-  assert ao.state == PASSING and out.lane == "NONE" and speeds == []
+  out, boosts, inp = run(ao, replace(inp, lc_state=LC_OFF, lc_dir="none", right_bsd=True), 1.5)
+  assert ao.state == PASSING and out.lane == "NONE" and boosts == []
   out, _, inp = run(ao, replace(inp, right_bsd=False), 8.0)
   assert out.lane == "NONE" and ao.return_reason.startswith("재시도")
   out, _, inp = run(ao, inp, 3.0)
   assert out.lane == "RIGHT"
   # The driver steers against the return: the pass ends.
   out, _, inp = run(ao, replace(inp, lc_state=LC_STARTING, lc_dir="right"), 0.5)
-  out, speeds, inp = run(ao, replace(inp, lc_state=LC_OFF, lc_dir="none", steering_pressed=True), 1.5)
-  assert ao.state == IDLE and speeds == [100]
+  out, boosts, inp = run(ao, replace(inp, lc_state=LC_OFF, lc_dir="none", steering_pressed=True), 1.5)
+  assert ao.state == IDLE and boosts == [0]
 
 
 def test_left_request_is_withdrawn_while_signalling_when_a_car_appears():
-  for change in ({"left_bsd": True}, {"left_leads": ((10.0, 0.0),)}):
+  for change in ({"left_bsd": True}, {"left_leads": ((30.0, 0.0),)}):
     ao = make()
     inp = replace(start_overtake(ao), lc_state=LC_PRE, lc_dir="left")
     out, _, inp = run(ao, inp, 1.0)
@@ -380,14 +479,14 @@ def test_return_waits_again_when_the_right_lane_closes_while_signalling():
   ao = make(boost=0)
   inp = start_overtake(ao)
   _, inp = complete_change(ao, inp, "left")
-  _, _, inp = run(ao, replace(inp, lead_status=False, right_bsd=True), 1.0)
-  out, _, inp = run(ao, replace(inp, right_bsd=False), 3.3)
+  _, inp = fall_back(ao, replace(inp, lead_status=False))
+  out, _, inp = run(ao, inp, 3.3)
   assert out.lane == "RIGHT" and ao.state == CHANGE_RIGHT
   out, _, inp = run(ao, replace(inp, lc_state=LC_PRE, lc_dir="right"), 1.0)
   assert out.lane == "RIGHT"
   out, _, inp = run(ao, replace(inp, right_bsd=True), 0.1)
   assert out.lane in WITHDRAWN and ao.state == PASSING
-  out, _, inp = run(ao, replace(inp, right_bsd=False, lc_state=LC_OFF, lc_dir="none"), 3.3)
+  out, _, inp = run(ao, replace(inp, right_bsd=False, lc_state=LC_OFF, lc_dir="none"), 3.9)
   assert out.lane == "RIGHT"
 
 
@@ -465,8 +564,8 @@ def test_empty_right_lane_means_nothing_without_side_radar_or_with_a_car_ahead()
 
 def test_return_starts_two_seconds_after_a_solid_right_line():
   ao, inp = in_left_lane(right_line_raw=11)
-  _, _, inp = run(ao, replace(inp, right_bsd=True), 1.0)
-  out, _, inp = run(ao, replace(inp, right_bsd=False), 1.0)
+  _, inp = fall_back(ao, inp)
+  out, _, inp = run(ao, inp, 1.0)
   assert ao.return_reason == "오른쪽차선11"
   out, _, inp = run(ao, inp, 4.0)
   assert out.lane == "NONE"
@@ -488,8 +587,8 @@ def test_busy_right_lane_at_the_set_speed_does_not_hold_the_return():
 
 def test_unaccepted_return_is_tried_again():
   ao, inp = in_left_lane()
-  _, _, inp = run(ao, replace(inp, right_bsd=True), 1.0)
-  out, _, inp = run(ao, replace(inp, right_bsd=False), 3.2)
+  _, inp = fall_back(ao, inp)
+  out, _, inp = run(ao, inp, 3.2)
   assert out.lane == "RIGHT"
   lanes = []
   for _ in range(int(14 / DT)):
@@ -712,7 +811,8 @@ def cross(ao, inp, direction, seconds=1.0):
   return out, inp
 
 
-def passing_with_lines(right_leads=((10.0, 0.0),)):
+def passing_with_lines(right_leads=((10.0, -5.0),)):
+  """Without right_leads the slower car is out of the front radar's view; at this speed it is behind us 5 s later."""
   ao = make(boost=0)
   out, _, inp = run(ao, eligible(**CENTRE), 5.2)
   assert out.lane == "LEFT"
@@ -736,7 +836,7 @@ def test_change_that_never_left_the_lane_is_not_a_pass():
 
 def test_return_that_never_left_the_lane_is_repeated():
   ao, inp = passing_with_lines()
-  out, _, inp = run(ao, replace(inp, right_leads=(), lane=1), 6.0)
+  out, _, inp = run(ao, replace(inp, right_leads=(), lane=1), 9.0)
   assert out.lane == "RIGHT"
   _, _, inp = run(ao, replace(inp, lc_state=LC_STARTING, lc_dir="right"), 0.6)
   _, _, inp = run(ao, replace(inp, lc_state=LC_FINISHING), 1.0)
@@ -753,7 +853,7 @@ def test_return_that_never_left_the_lane_is_repeated():
 def test_steering_back_by_hand_ends_the_pass_without_another_change(signalling):
   ao, inp = passing_with_lines()
   if signalling:
-    out, _, inp = run(ao, replace(inp, right_leads=()), 6.0)
+    out, _, inp = run(ao, replace(inp, right_leads=()), 9.0)
     assert out.lane == "RIGHT"
     inp = replace(inp, lc_state=LC_PRE, lc_dir="right")
   _, inp = cross(ao, inp, "right")
@@ -780,7 +880,7 @@ def test_left_change_cancelled_at_the_line_follows_where_the_car_ends():
 def test_brake_tap_or_foreign_command_while_signalling_the_return_is_not_forgotten():
   for change in ({"brake_pressed": True, "active": False}, {"slot_owned": False, "slot_quiet": False}):
     ao, inp = passing_with_lines()
-    out, _, inp = run(ao, replace(inp, right_leads=()), 6.0)
+    out, _, inp = run(ao, replace(inp, right_leads=()), 9.0)
     assert out.lane == "RIGHT"
     out, _, _ = run(ao, replace(inp, lc_state=LC_PRE, lc_dir="right", **change), 0.3)
     assert ao.state == PASSING and out.lane in WITHDRAWN
@@ -843,7 +943,7 @@ def test_opposite_carriageway_beside_the_passing_lane_is_no_oncoming_car():
   opposite = ((60.0, -(90 + 100) * KPH),)
   _, _, inp = run(ao, replace(inp, left_leads=opposite), 3.0)
   assert ao.oncoming_until == 0.0
-  out, _, _ = run(ao, replace(inp, right_leads=()), 6.0)
+  out, _, _ = run(ao, replace(inp, right_leads=()), 9.0)
   assert out.lane == "RIGHT"
 
 
@@ -873,7 +973,9 @@ def test_next_slower_car_close_ahead_on_the_right_is_passed_as_well():
 def test_car_catching_up_on_the_right_holds_or_cancels_the_return(moving):
   ao, inp = passing_with_lines()
   _, _, inp = run(ao, replace(inp, right_rear_d=24.9), 0.1)
-  _, _, inp = run(ao, replace(inp, right_leads=()), 5.0 if not moving else 6.0)
+  _, _, inp = run(ao, replace(inp, right_leads=()), 2.0)
+  _, _, inp = run(ao, replace(inp, right_rear_d=8.0), 0.2)  # the passed car
+  _, _, inp = run(ao, replace(inp, right_rear_d=24.9), 5.0 if not moving else 6.0)
   if moving:
     _, _, inp = run(ao, replace(inp, lc_state=LC_STARTING, lc_dir="right"), 0.5)
   for i in range(8):  # 8 m/s faster than us
@@ -886,7 +988,7 @@ def test_car_catching_up_on_the_right_holds_or_cancels_the_return(moving):
 def test_passed_car_falling_back_does_not_hold_the_return():
   ao, inp = passing_with_lines()
   _, _, inp = run(ao, replace(inp, right_rear_d=24.9), 0.1)
-  inp = replace(inp, right_leads=())
+  _, _, inp = run(ao, replace(inp, right_leads=()), 2.0)
   for i in range(200):
     out, _, inp = run(ao, replace(inp, right_rear_d=round(min(24.9, 8.0 + 0.15 * i), 1)), DT)
   assert out.lane == "RIGHT"
