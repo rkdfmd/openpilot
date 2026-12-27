@@ -272,3 +272,27 @@ class TestDesireHelperAutoOvertake:
       assert self.helper.lane_change_state == log.LaneChangeState.off, danger_frame
       moved += bool(started)
     assert 0 < moved < 75  # both cases covered: still signalling and already moving
+
+  def test_veto_on_the_transition_to_finishing(self):
+    for veto in ('bsd', 'abort', 'countersteer', 'crossed', 'normal'):
+      self.setup_method()
+      self._step(1.6)
+      self._step(1.6)
+      for _ in range(10):
+        self._step(0.8)
+      assert self.helper.lane_change_state == log.LaneChangeState.laneChangeStarting
+      if veto == 'countersteer':
+        self.carrot_man.carrotArg = "NONE"
+        car = make_car_state()
+        car.steeringPressed, car.steeringTorque = True, -100.0
+        self.helper.update(car, SimpleNamespace(), True, 0.0, self.carrot_man, SimpleNamespace(), atc_valid=True)
+      else:
+        if veto == 'abort':
+          self.carrot_man.carrotArg = "ABORT"
+        self._step(2.6 if veto == 'crossed' else 0.8, bsd=veto in ('bsd', 'crossed'), lane_change_prob=0.0)
+      if veto in ('normal', 'crossed'):
+        assert self.helper.lane_change_state == log.LaneChangeState.laneChangeFinishing
+      else:
+        assert self.helper.lane_change_state == log.LaneChangeState.off, veto
+        assert self.helper.desire == log.Desire.none
+        assert self._signal() == log.LaneChangeDirection.none

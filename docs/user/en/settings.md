@@ -153,6 +153,8 @@ Open either card directly under **ATC · Auto Turn** at the top of the first set
 
 With **ATC Settings Source** off, stock navigation follows General ATC values; with it on, dedicated stock-navigation values apply. Ordinary lane-change torque, delay, lane-line and BSD settings remain under **Driving → Steering → Lane Change**. See [ATC behavior and limits](lane-change.md).
 
+General ATC and Stock Navi ATC share the same checks for moving right and cancelling an automatic pass. See [Lane changes](lane-change.md) for details on missing sensor data.
+
 ## Driving control
 
 These 131 top-level settings (143 including detail and search-only entries) can affect driving behavior. Change one item at a time.
