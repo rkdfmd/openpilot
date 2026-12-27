@@ -56,6 +56,13 @@ class AutoOvertakeDesireMixin:
     except (AttributeError, TypeError, ValueError):
       self.beside = None  # unreadable: the checks of DesireHelper itself remain
 
+  def _right_atc_ready(self, side, opening, inputs_clear, dashed_ready):
+    # Losing a marking (11 -> 0) can look like a dashed edge. Require an actual opening.
+    # Tesla has its own signal handshake and no Hyundai TBT rear-input feed.
+    if side.lane_line_info_raw == 0:
+      return opening and (self.tesla_auto_signals or inputs_clear)
+    return dashed_ready if side.lane_line_info_mod in (0, 5) else inputs_clear
+
   def _route_blocked(self):
     """A route-guided change waits while a car may be right beside us. The driver's nudge at the wheel starts it anyway,
     and requests by voice or remote keep their own rules."""

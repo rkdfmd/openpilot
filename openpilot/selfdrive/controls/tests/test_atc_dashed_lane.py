@@ -545,3 +545,27 @@ def test_driver_indicator_and_remote_requests_keep_their_own_rules(drive):
   drive.h.carrot_lane_change_count = 0
   assert drive.h._route_blocked()
   assert drive.h._overtake_signalled(True, drive.nav) and not drive.h._overtake_signalled(False, drive.nav)
+
+
+def test_loss_of_line_type_is_not_a_dashed_edge(drive):
+  # The adjacent lane already existed. Losing a solid marking is not an opening.
+  drive.cs.rightLaneLine = 11
+  assert drive.step(10) == LCS.preLaneChange
+  drive.cs.rightLaneLine = 0
+  assert drive.step(10) == LCS.preLaneChange
+  drive.cs.rightLaneLine = 10
+  assert drive.step(10) == LCS.laneChangeStarting
+
+
+@pytest.mark.parametrize('block', ['none', 'inputs', 'rear', 'radar', 'front_gap', 'can', 'rear_unavailable', 'stale_line'])
+def test_geometry_only_atc_rechecks_traffic(drive, block):
+  _open_right_lane(drive, 0, 0)
+  drive.stale_line = block == 'stale_line'
+  drive.valid = block != 'inputs'
+  drive.cs.canValid = block != 'can'
+  drive.cs.tbtRightRearBlocked = block == 'rear'
+  drive.cs.tbtRearInputsAvailable = block != 'rear_unavailable'
+  drive.radar.radarErrors.radarFault = block == 'radar'
+  if block == 'front_gap':
+    drive.radar.leadsRight = [{'status': True, 'dRel': 32.0, 'vRel': -10.0, 'vLead': 10.0}]
+  assert drive.step(15) == (LCS.laneChangeStarting if block == 'none' else LCS.preLaneChange)

@@ -688,7 +688,7 @@ class DesireHelper(AutoOvertakeDesireMixin):
       math.isfinite(v_ego) and not below_lane_change_speed and not carstate.steeringPressed and not self.desire_disable_count and
       not getattr(carstate, 'cruiseCancelState', False) and str(getattr(carstate, 'gearShifter', '')) == 'drive' and
       not getattr(carstate, 'steerFaultTemporary', True) and not getattr(carstate, 'steerFaultPermanent', True) and
-      line_stamp > 0 and 0 <= atc_now - line_stamp < .35 and
+      ((side.lane_line_info_raw == 0 and line_stamp == 0) or (line_stamp > 0 and 0 <= atc_now - line_stamp < .35)) and
       side.lane_change_available and side.bsd_hold_counter == 0 and not side.side_object_detected and
       not target_bsd and getattr(carstate, 'tbtRearInputsAvailable', False) and target_front_clear(radarState, left=target_left)
     )
@@ -969,9 +969,8 @@ class DesireHelper(AutoOvertakeDesireMixin):
               if can_start and atc_lane_change_only and not torque_applied:
                 oem_bsd = getattr(carstate, "leftBlindspotOem" if target_left else "rightBlindspotOem", False)
                 can_start = not earlier_exit and not oem_bsd
-                # Raw 0 also occurs on cars without OEM lane-type input. Retain their geometry path.
-                if right_atc_lane_change and side.lane_line_info_raw != 0:
-                  can_start = can_start and (atc_dashed_ready if side.lane_line_info_mod in (0, 5) else atc_inputs_clear)
+                if right_atc_lane_change:
+                  can_start = can_start and self._right_atc_ready(side, atc_geometry_release, atc_inputs_clear, atc_dashed_ready)  # lfa2
               if can_start and assistant_direction and not self.tesla_auto_signals and self.assistant_lane.signal_route != 'ordinary':
                 # Reserve our lamp before publishing its intent. A delayed blink must never become driver input.
                 self.boundary_indicator.own(time.monotonic(), blinker_state)
@@ -996,10 +995,11 @@ class DesireHelper(AutoOvertakeDesireMixin):
           if stalk_press != BLINKER_NONE and since_crossing >= 0.0:
             self.queued_lane_change = stalk_press
           self.lane_change_ll_prob = max(self.lane_change_ll_prob - 2 * DT_MDL, 0.0)
-          if lane_change_prob < 0.02 and self.lane_change_ll_prob < 0.01:
+          # Check the final starting frame before the transition hides a simultaneous veto.
+          cancelled = self._overtake_cancel(carstate, carrotMan, since_crossing)  # lfa2 AutoOvertake
+          if not cancelled and lane_change_prob < 0.02 and self.lane_change_ll_prob < 0.01:
             self.lane_change_state = LaneChangeState.laneChangeFinishing
             self.finishing_timer = 0.0
-          self._overtake_cancel(carstate, carrotMan, since_crossing)  # lfa2 AutoOvertake
 
         elif self.lane_change_state == LaneChangeState.laneChangeFinishing:
           self.finishing_timer += DT_MDL

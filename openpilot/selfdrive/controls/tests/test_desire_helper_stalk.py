@@ -385,6 +385,17 @@ class TestAtcPhysicalIndicator:
   update = TestDesireHelperStalkRequest.update
   start_and_cross = TestDesireHelperStalkRequest.start_and_cross
 
+  def start_right_atc(self):
+    from openpilot.cereal import car
+
+    # Simulate a new opening with valid traffic data on a car without OEM line types.
+    self.helper.auto_lane_change_enable = True
+    self.helper.right.edge_available = self.helper.right.lane_appeared = True
+    cs = car.CarState.new_message(canValid=True, gearShifter='drive', vEgo=25., tbtRearInputsAvailable=True,
+                                  tbtRightRearBlocked=False)
+    self.helper.update(cs, SimpleNamespace(), True, 0.5, self.carrot_man, log.RadarState.new_message(), atc_valid=True)
+    assert self.helper.lane_change_state == LCS.laneChangeStarting
+
   @pytest.mark.parametrize("cue, torque, pressed", [
     ("fork right canceled", 574., True), ("fork right canceled", 0., False),
     ("", 574., True), ("fork right", 574., True),
@@ -394,8 +405,7 @@ class TestAtcPhysicalIndicator:
     self.carrot_man.atcType = "fork right"
     self.update(left_blinker=False)
     assert self.update(left_blinker=False) == LCS.preLaneChange
-    self.helper.right.lane_line_info_edge_detect = True
-    assert self.update(left_blinker=False) == LCS.laneChangeStarting
+    self.start_right_atc()
     assert self.helper.auto_turn_signal == LCD.right
     if finishing:
       for _ in range(12):
@@ -418,8 +428,7 @@ class TestAtcPhysicalIndicator:
     self.carrot_man.atcType = "fork right"
     self.update(left_blinker=False)
     self.update(left_blinker=False)
-    self.helper.right.lane_line_info_edge_detect = True
-    assert self.update(left_blinker=False) == LCS.laneChangeStarting
+    self.start_right_atc()
     self.carrot_man.atcType = ""
     assert self.update(left_blinker=False, torque=20.) == LCS.laneChangeStarting
     assert self.update(left_blinker=False, torque=-500., pressed=True) == LCS.laneChangeStarting
@@ -451,9 +460,7 @@ class TestAtcPhysicalIndicator:
     for _ in range(5):
       self.update(left_blinker=False)
       assert self.helper.auto_turn_signal == LCD.none
-    self.helper.right.lane_line_info_edge_detect = True
-    self.update(left_blinker=False)
-    assert self.helper.lane_change_state == LCS.laneChangeStarting
+    self.start_right_atc()
     assert self.helper.auto_turn_signal == LCD.right
     assert self.helper.auto_turn_signal_lane_change
     for _ in range(12):
