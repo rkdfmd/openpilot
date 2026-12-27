@@ -33,6 +33,7 @@ pub fn read_navigation(raw: &Value, origin: Origin) -> Navigation {
             Origin::Recording => String::new(),
             Origin::Scene => text(&raw["carrotRoadName"]),
         },
+        overtake: String::new(), // lfa2: 그림 케이스에는 없다
         curve_speed_kph: single(&raw["curveSpeedKph"]),
         curve_is_ramp: flag(&raw["curveIsRamp"]),
         speed_override: read_speed_override(&raw["override"]),

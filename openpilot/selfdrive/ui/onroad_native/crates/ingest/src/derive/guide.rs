@@ -4,7 +4,7 @@ use model::{ActiveCarrot, AssistAction, LaneGuide, Navigation, Signal, SignalAss
 use model::{SpeedOverride, SpeedOverrideKind, TurnGuide};
 
 use super::alert::set_text;
-use super::{Frame, car, speed_source};
+use super::{Frame, car, overtake, speed_source};
 use crate::decode::CarrotMan;
 use crate::service::Service as S;
 
@@ -46,7 +46,7 @@ fn road_name(man: &CarrotMan) -> &str {
         });
         limit || word.starts_with("route=")
     };
-    let name = man.road_name.trim();
+    let name = overtake::split(&man.road_name).0.trim(); // lfa2
     let debug = name.split_whitespace().find(|word| is_debug(word));
     // `word`는 `name`의 일부라 자리를 바로 셈할 수 있다.
     debug.map_or(name, |word| name[..word.as_ptr() as usize - name.as_ptr() as usize].trim_end())

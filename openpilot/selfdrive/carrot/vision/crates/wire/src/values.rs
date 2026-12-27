@@ -147,8 +147,8 @@ fields! {
     Indicator { text1, text2, status }
     Navigation {
         signal, carrot_signal, signal_paused, signal_assist, speed_limits, turn, lanes, indicator, junction,
-        source, vehicle_navi, route_active, active_carrot, road_name, curve_speed_kph, curve_is_ramp,
-        speed_override,
+        source, vehicle_navi, route_active, active_carrot, road_name, overtake, curve_speed_kph,
+        curve_is_ramp, speed_override,
     }
     DeviceStatus { cpu_temp_c, memory_pct, free_space_pct, voltage }
     Monitor { state }

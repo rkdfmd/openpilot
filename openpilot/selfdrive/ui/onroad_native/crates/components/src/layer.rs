@@ -42,10 +42,12 @@ pub enum Layer {
     Plot,
     SideColumn,
     Standby,
+    /// lfa2
+    Overtake,
 }
 
 impl Layer {
-    pub const ALL: [(Self, &'static str); 40] = [
+    pub const ALL: [(Self, &'static str); 41] = [
         (Self::Camera, "camera"),
         (Self::Scrim, "scrim"),
         (Self::RoadEdge, "road-edge"),
@@ -86,6 +88,7 @@ impl Layer {
         (Self::Plot, "plot"),
         (Self::SideColumn, "side-column"),
         (Self::Standby, "standby"),
+        (Self::Overtake, "overtake"), // lfa2
     ];
 
     pub fn from_name(name: &str) -> Option<Self> {

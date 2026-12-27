@@ -9,6 +9,7 @@ mod driver;
 mod guide;
 mod hazard;
 mod motion;
+mod overtake; // lfa2
 mod plot;
 mod road;
 mod session;
@@ -79,6 +80,7 @@ pub(crate) fn update(out: &mut UiSnapshot, frame: &Frame, watch: &DriverCameraWa
     if frame.changed(&[S::CarrotMan, S::CarrotNavi, S::ControlsState, S::CarState, S::LongitudinalPlan]) {
         guide::update(&mut out.navigation, frame);
     }
+    overtake::update(&mut out.navigation.overtake, frame); // lfa2
     guide::lanes(&mut out.navigation.lanes, frame);
     guide::signals(&mut out.navigation, frame);
     out.plan = car::plan(frame);

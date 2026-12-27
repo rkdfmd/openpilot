@@ -72,6 +72,9 @@ impl Parts {
         let has = |layer| frame.layers.has(layer) && layout.shown.has(layer);
         layout.light = self.traffic_light.area(ui, &layout);
         layout.road_top = guide::traffic_light::road_top(&layout);
+        // lfa2: 자동 추월 상태. 앞차 박스는 그 아래에 놓는다.
+        let overtake = drive::overtake::Line::new(ui, &layout).filter(|_| has(Layer::Overtake));
+        layout.road_top = overtake.map_or(layout.road_top, |line| line.end());
         let projection = on_road::projection(ui, frame.eye(ui.device));
         // 클러스터 화면이 도로를 대신 보여주면 운전 정보만 남긴다.
         if !ui.now.shell.hide_road {
@@ -95,6 +98,10 @@ impl Parts {
         }
         self.draw_status(ui, frame, &layout, p);
         self.draw_guides(ui, frame, &layout, p);
+        // lfa2: 큰 경고가 뜨면 비킨다.
+        if let Some(line) = overtake {
+            line.draw(ui, &mut p.faded(1.0 - layout.cards.above));
+        }
         // 방향지시등 안내는 경고 뒤에서 내려온다.
         if has(Layer::AutoSignal) {
             safety::auto_signal::draw(ui, &memory.cards, p);

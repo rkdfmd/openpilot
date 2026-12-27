@@ -7,6 +7,9 @@ use crate::Ui;
 use crate::layout::CarrotCorner;
 use crate::tokens::carrot_mark;
 
+/// lfa2: `carrot.png`는 위아래가 빈 차 사진이라 공기압 숫자 사이를 채우도록 키운다.
+const CAR_SCALE: f32 = 1.25;
+
 #[derive(Debug, Default)]
 pub struct CarrotMark {
     load: SteerLoad,
@@ -37,11 +40,12 @@ fn draw_face(ui: &Ui<'_>, p: &mut Painter<'_>) {
     let (image, alpha) = resolve_face(ui);
     let CarrotCorner { x, y, .. } = CarrotCorner::new(ui);
     let shadow = t.under.alpha(carrot_mark::c3::SHADOW_ALPHA);
+    let size = if image == ImageId::Carrot { t.size * CAR_SCALE } else { t.size };
     let mut p = p.faded(alpha);
-    p.image(image, Point::new(x, y + carrot_mark::c3::SHADOW_Y), t.size, t.size)
+    p.image(image, Point::new(x, y + carrot_mark::c3::SHADOW_Y), size, size)
         .shadow(shadow, carrot_mark::c3::SHADOW_BLUR)
         .draw();
-    p.image(image, Point::new(x, y), t.size, t.size).draw();
+    p.image(image, Point::new(x, y), size, size).draw();
 }
 
 /// 핸들 테두리의 색.

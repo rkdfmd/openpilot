@@ -40,7 +40,7 @@ fn steady_frames_do_not_allocate() {
             encode(0, true, |e| {
                 let mut m = e.init_carrot_man();
                 m.set_x_turn_info(1);
-                m.set_sz_pos_road_name("시험로");
+                m.set_sz_pos_road_name("시험로 추월대기:시험");
                 m.set_desired_speed(40);
                 m.set_desired_source("cam");
                 m.set_vehicle_navi_junction_type(1);

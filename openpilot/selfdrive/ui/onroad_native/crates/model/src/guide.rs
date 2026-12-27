@@ -111,6 +111,8 @@ pub struct Navigation {
     pub active_carrot: ActiveCarrot,
     /// 지금 달리는 길 이름
     pub road_name: String,
+    /// lfa2: 자동 추월 상태. 없으면 비어 있다
+    pub overtake: String,
     /// 곡선이나 램프 때문에 정한 속도
     pub curve_speed_kph: Option<f32>,
     pub curve_is_ramp: bool,

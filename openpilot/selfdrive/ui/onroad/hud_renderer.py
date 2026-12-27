@@ -1535,113 +1535,6 @@ class HudRenderer(Widget):
       align="center_bottom",
     )
 
-  def _fit_turn_hud_text(self, text: str, font_size: int, max_width: float,
-                         max_height: float, *, ellipsize: bool = False, font=None) -> tuple[str, int]:
-    # Navigation labels are single-line; reserve space for their outline/shadow.
-    font = self._font_bold if font is None else font
-    text = " ".join(text.split())
-    for size in range(font_size, 0, -1):
-      measured = measure_text_cached(font, text, size)
-      if measured.y > max_height:
-        continue
-      if measured.x <= max_width:
-        return text, size
-      if ellipsize and measure_text_cached(font, "…", size).x <= max_width:
-        lo, hi = 0, len(text)
-        while lo < hi:
-          mid = (lo + hi + 1) // 2
-          if measure_text_cached(font, text[:mid] + "…", size).x <= max_width:
-            lo = mid
-          else:
-            hi = mid - 1
-        return text[:lo].rstrip() + "…", size
-    return "", 1
-
-  def _draw_turn_info_hud_goal(self, rect: rl.Rectangle):
-    if rect.width < 1200:
-      return
-
-    info = self._get_turn_info_hud_data()
-    n_go_pos_dist = info["n_go_pos_dist"]
-    n_go_pos_time = info["n_go_pos_time"]
-
-    if not (n_go_pos_dist > 0 and n_go_pos_time > 0):
-      return
-
-    tbt_x = int(rect.x + rect.width - 800)
-    tbt_y = int(rect.y + rect.height - 250)
-    self._draw_round_box(
-      tbt_x,
-      tbt_y - 60,
-      790,
-      300,
-      rl.Color(0, 0, 0, 120),
-      line_color=rl.WHITE,
-      roundness=30.0 / 300.0,
-      segments=12,
-      line_thickness=2,
-    )
-
-    # Keep the arrow and its distance inside the left column. The right column
-    # starts beyond the arrow background, with independent, bounded text rows.
-    x_turn_info = info["x_turn_info"]
-    x_dist_to_turn = info["x_dist_to_turn"]
-    text_x = tbt_x + (230 if x_turn_info > 0 else 30)
-    text_width = tbt_x + 760 - text_x
-
-    if x_turn_info > 0:
-      bx = tbt_x + 100
-      by = tbt_y + 85
-
-      if info["atc_type"]:
-        fill_color = rl.Color(0, 255, 0, 100) if "prepare" in info["atc_type"] else rl.GREEN
-        self._draw_round_box(
-          bx - 80, by - 90, 160, 230,
-          fill_color,
-          line_color=rl.BLACK,
-          roundness=15.0 / 230.0,
-          segments=8,
-          line_thickness=1,
-        )
-
-      self._draw_turn_icon(x_turn_info, bx, by, 140)
-
-      dist_text, dist_size = self._fit_turn_hud_text(
-        self._format_turn_distance_text(x_dist_to_turn), 40, 146, 40,
-      )
-      if dist_text:
-        draw_text_ui_style(
-          dist_text, bx, by + 120, dist_size, rl.WHITE,
-          font=self._font_bold, border_width=2.0, shadow_offset=4.0,
-          align="center_bottom", y_offset=0.0,
-        )
-
-    def draw_row(text: str, y: float, font_size: int, height: float,
-                 *, ellipsize: bool = False, badge: bool = False) -> None:
-      font = self._font_display if ellipsize else self._font_bold
-      text, size = self._fit_turn_hud_text(text, font_size, text_width, height, ellipsize=ellipsize, font=font)
-      if not text:
-        return
-      if badge:
-        measured = measure_text_cached(font, text, size)
-        box_h = max(48, int(measured.y + 12))
-        self._draw_round_box(
-          text_x - 10, y - 6, int(measured.x) + 20, box_h, rl.GREEN,
-          roundness=10.0 / box_h, segments=8, line_thickness=0,
-        )
-      draw_text_ui_style(
-        text, text_x, y, size, rl.WHITE, font=font,
-        border_width=2.0, shadow_offset=4.0, align="left_top", y_offset=0.0,
-      )
-
-    draw_row(info["tbt_main_text"], tbt_y - 42, 40, 48, ellipsize=True)
-    draw_row(self._format_eta_text(n_go_pos_time), tbt_y + 22, 50, 55)
-    draw_row(self._format_go_pos_distance_text(n_go_pos_dist), tbt_y + 88, 50, 55)
-    if info["sdi_descr"]:
-      draw_row(info["sdi_descr"], tbt_y + 160, 40, 45, ellipsize=True, badge=True)
-    else:
-      draw_row(info["road_name"], tbt_y + 160, 40, 45, ellipsize=True)
-
   def _draw_turn_info_hud(self, rect: rl.Rectangle):
     if rect.width < 1200:
       return
@@ -1652,9 +1545,6 @@ class HudRenderer(Widget):
     x_turn_info = info["x_turn_info"]
     x_dist_to_turn = info["x_dist_to_turn"]
     has_goal = n_go_pos_dist > 0 and n_go_pos_time > 0
-    if has_goal:
-      self._draw_turn_info_hud_goal(rect)
-      return
 
     if not has_goal and x_turn_info <= 0:
       return
