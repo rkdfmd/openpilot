@@ -7,8 +7,12 @@ use crate::Ui;
 use crate::layout::CarrotCorner;
 use crate::tokens::carrot_mark;
 
-/// lfa2: `carrot.png`는 위아래가 빈 차 사진이라 공기압 숫자 사이를 채우도록 키운다.
-const CAR_SCALE: f32 = 1.25;
+/// lfa2: `carrot.png`는 위아래가 빈 차 사진이라 키운다. 공기압이 있으면 숫자 뒤로 조금 들어가고,
+/// 없으면 옆의 상태 글자를 덮지 않는 크기다.
+const CAR_SCALE: f32 = 2.1;
+const CAR_SCALE_ALONE: f32 = 1.25;
+/// 사진 속 차가 가운데보다 아래에 있는 비율
+const CAR_DROP: f32 = 0.046;
 
 #[derive(Debug, Default)]
 pub struct CarrotMark {
@@ -38,9 +42,15 @@ pub fn resolve_face(ui: &Ui<'_>) -> (ImageId, f32) {
 fn draw_face(ui: &Ui<'_>, p: &mut Painter<'_>) {
     let t = carrot_mark::C3;
     let (image, alpha) = resolve_face(ui);
-    let CarrotCorner { x, y, .. } = CarrotCorner::new(ui);
+    let CarrotCorner { x, y, has_pressure, .. } = CarrotCorner::new(ui);
     let shadow = t.under.alpha(carrot_mark::c3::SHADOW_ALPHA);
-    let size = if image == ImageId::Carrot { t.size * CAR_SCALE } else { t.size };
+    let (size, y) = match image {
+        ImageId::Carrot => {
+            let size = t.size * if has_pressure { CAR_SCALE } else { CAR_SCALE_ALONE };
+            (size, y - size * CAR_DROP)
+        }
+        _ => (t.size, y),
+    };
     let mut p = p.faded(alpha);
     p.image(image, Point::new(x, y + carrot_mark::c3::SHADOW_Y), size, size)
         .shadow(shadow, carrot_mark::c3::SHADOW_BLUR)
