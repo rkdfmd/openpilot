@@ -9,7 +9,7 @@ use crate::tokens::carrot_mark;
 
 /// lfa2: `carrot.png`는 위아래가 빈 차 사진이라 키운다. 공기압이 있으면 숫자 뒤로 조금 들어가고,
 /// 없으면 옆의 상태 글자를 덮지 않는 크기다.
-const CAR_SCALE: f32 = 2.1;
+const CAR_SCALE: f32 = 1.85;
 const CAR_SCALE_ALONE: f32 = 1.25;
 /// 사진 속 차가 가운데보다 아래에 있는 비율
 const CAR_DROP: f32 = 0.046;
