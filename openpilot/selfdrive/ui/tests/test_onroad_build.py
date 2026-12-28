@@ -170,3 +170,13 @@ def test_failure_record_survives_garbage(tmp_path):
   assert ob._failures(tmp_path, 'new') == 0
   ob._state(tmp_path).write_text(json.dumps({'inputs': 'new', 'failures': 1}))
   assert (ob._failures(tmp_path, 'new'), ob._failures(tmp_path, 'newer')) == (1, 0)
+
+
+def test_our_current_library_needs_no_build(device):
+  """lfa2"""
+  ours = device.prebuilt.parents[1] / 'prebuilt_lfa2' / device.prebuilt.name
+  ours.mkdir(parents=True)
+  (ours / 'manifest').write_text('new')
+  (device.store / 'toolchain').mkdir(parents=True)
+  assert ob.build(device.store).startswith('nothing to build') and device.calls == 0
+  assert not (device.store / 'toolchain').exists()

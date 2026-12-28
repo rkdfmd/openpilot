@@ -341,3 +341,22 @@ def test_missing_inputs_mean_legacy(device, monkeypatch):
   monkeypatch.setattr(input_hash, 'input_hash', fail)
   assert rs.load_native() is None
   assert 'Cargo.lock' in device.logs[-1]
+
+
+@pytest.mark.parametrize('ours, upstream, expected', [
+  ('now', 'now', 'prebuilt_lfa2'), ('now', 'old', 'prebuilt_lfa2'), ('old', 'now', 'prebuilt'), ('old', 'old', 'prebuilt_lfa2'),
+])
+def test_our_library_comes_before_the_upstream_one(device, monkeypatch, tmp_path, ours, upstream, expected):
+  """lfa2: 원작자 파일은 병합 때 그대로 받고, 우리 코드로 만든 것은 옆에 둔다."""
+  import platform
+  monkeypatch.setattr(input_hash, 'ROOT', tmp_path / 'repo')
+  monkeypatch.setattr(input_hash, 'input_hash', lambda: 'now')
+  monkeypatch.setattr(input_hash, 'messages', lambda root: MESSAGES)
+  monkeypatch.setattr(input_hash, 'rust_version', lambda root: '1.94.1')
+  monkeypatch.setattr(input_hash, 'shared_hash', lambda root: 'now')
+  monkeypatch.setattr(input_hash, 'host_hash', lambda root: 'now')
+  monkeypatch.setattr(input_hash, 'assets', lambda root: ['images/carrot.png'])
+  workspace = tmp_path / 'repo' / input_hash.WORKSPACE
+  libraries = {name: write_library(workspace / name / platform.machine(), inputs)
+               for name, inputs in (('prebuilt_lfa2', ours), ('prebuilt', upstream))}
+  assert rs.find_library() == libraries[expected]

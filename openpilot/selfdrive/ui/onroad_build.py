@@ -111,12 +111,13 @@ def build(store: Path, show: Show = print) -> str:
 
   workspace = input_hash.ROOT / input_hash.WORKSPACE
   inputs = input_hash.input_hash()
-  for folder in (workspace / 'prebuilt' / platform.machine(), store / 'out' / NAME):
+  for folder in (workspace / 'prebuilt_lfa2' / platform.machine(),  # lfa2
+                 workspace / 'prebuilt' / platform.machine(), store / 'out' / NAME):
     try:
       input_hash.check(folder, inputs)
     except input_hash.Mismatch:
       continue
-    if folder.parent.name == 'prebuilt':
+    if folder.parent.name.startswith('prebuilt'):  # lfa2
       _clean(store)
     return f'nothing to build, {folder} is current'
 

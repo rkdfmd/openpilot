@@ -228,7 +228,9 @@ def find_library() -> Path:
   from openpilot.common.swaglog import cloudlog
   from openpilot.selfdrive.ui.onroad_native.tools import input_hash
 
-  folders = (input_hash.ROOT / input_hash.WORKSPACE / 'prebuilt' / platform.machine(), store() / 'out' / 'onroad_native')
+  workspace = input_hash.ROOT / input_hash.WORKSPACE
+  folders = (workspace / 'prebuilt_lfa2' / platform.machine(),  # lfa2: 원작자 파일과 병합 충돌이 나지 않게 따로 둔다
+             workspace / 'prebuilt' / platform.machine(), store() / 'out' / 'onroad_native')
   reasons = []
   try:
     inputs = input_hash.input_hash()
