@@ -391,7 +391,7 @@ A red light is answered early as follows. There is no separate setting; this app
 - If the vehicle ahead drives on through the light, a stop that the model plans for at least 0.3 seconds begins anyway. If that vehicle slows down, control returns to following it.
 - From 82 to 92 km/h it stops only if the model plans to lose more than half of the speed. There is no detection above 92 km/h.
 - Once detected, it slows at once and evenly by the amount needed to reach the stop line. It never weakens the existing braking.
-- If detection drops out for up to 0.5 seconds while slowing, the stop is kept. After the light turns green it can take about 0.5 seconds longer to accelerate again.
+- A red light that was detected for at least 1.4 seconds is kept through dropouts of up to 0.5 seconds while slowing. After a longer dropout, the same stop continues if the light is detected again within about 1.5 seconds. A detection shorter than 1 second may be false and is released at once. After the light turns green it can take about 0.5 seconds longer to accelerate again.
 
 This does not extend the distance at which the model recognizes a red light. If it first recognizes one close by, the vehicle can still brake hard or pass the stop line, so brake yourself.
 

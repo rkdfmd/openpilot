@@ -18,8 +18,8 @@ LEAD_BRAKING = -0.7
 LEAD_KEEP_SPEED = 3.0
 LEAD_KEEP_BRAKING = -1.2
 
-SEEN_FRAMES = 10           # a red light seen for 0.5 s ...
-GAP_FRAMES = 10            # ... may be lost for 0.5 s
+SEEN_BP, GAP_FRAMES = [18, 28], [0, 10]  # a red light seen for 1.4 s may be lost for 0.5 s. A shorter one can be a false plan.
+KNOWN_MAX = 60             # after a longer loss a light that comes back within 1.6 s continues the same stop
 SETTLE_FRAMES = 18         # and the distance filters of CarrotPlanner need 0.9 s to forget the plan to go on
 
 EASY_DECEL = 0.5           # less than this needs no brake yet
@@ -36,9 +36,9 @@ class RedLightWatch:
   def __init__(self):
     self.frames = 0
     self.lead_goes_on = False
-    self.seen = self.lost = 0
+    self.seen = self.lost = self.known = 0
     self.since_lost = SETTLE_FRAMES
-    self.holding = False
+    self.holding = self.resumed = False
 
   def update(self, stop_sign, v0, v_end, stop_x, side, a_ego, lead, stopping=False):
     """Return whether the plan stops for a red light. stop_sign is the answer of check_model_stopping."""
@@ -65,17 +65,17 @@ class RedLightWatch:
 
   def hold(self, stopping, red):
     """Keep the stop, and its last distance, while the model loses the light for a moment."""
-    if not stopping:
-      self.seen = self.lost = 0
-      self.since_lost = SETTLE_FRAMES
-    elif red:
-      self.seen, self.lost = self.seen + 1, 0
-      self.since_lost += 1
+    self.resumed = bool(stopping and red and not self.seen and self.known >= SEEN_BP[1])
+    if red and stopping:
+      self.seen, self.lost = SEEN_BP[1] if self.resumed else self.seen + 1, 0
+      self.since_lost = 0 if self.resumed else self.since_lost + 1
+      self.known = min(max(self.known, self.seen), KNOWN_MAX)
     else:
       # Only a stop that has been held all the time still has a distance to hold.
-      held = self.seen >= SEEN_FRAMES and self.lost < GAP_FRAMES
+      held = stopping and self.lost < int(np.interp(self.seen, SEEN_BP, GAP_FRAMES))
       self.seen, self.lost = (self.seen, self.lost + 1) if held else (0, 0)
       self.since_lost = 0 if held else SETTLE_FRAMES
+      self.known = self.known if held else max(0, self.known - 1)
     self.holding = self.since_lost < SETTLE_FRAMES
     return self.holding
 
@@ -90,7 +90,7 @@ class EvenStop:
   def reset(self):
     self.floor = None
 
-  def apply(self, a_target, a_ego, v_ego, distance):
+  def apply(self, a_target, a_ego, v_ego, distance, lost=False):
     if not all(map(math.isfinite, (a_target, a_ego, v_ego, distance))) or distance < MIN_DISTANCE:
       self.floor = None
       return a_target
@@ -98,6 +98,8 @@ class EvenStop:
     if even < EASY_DECEL and self.floor is None:
       return a_target
     start = min(a_ego, 0.) if self.floor is None else self.floor
+    if lost:  # Not braking harder for a light that the model does not see at this moment.
+      return a_target if self.floor is None else min(a_target, self.floor)
     step = float(np.interp(even, JERK_BP, JERK)) * DT_MDL
     self.floor = float(max(start - step, -min(even, EARLY_MAX_DECEL)))
     return min(a_target, self.floor)

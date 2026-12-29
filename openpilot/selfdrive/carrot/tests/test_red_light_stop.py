@@ -9,9 +9,10 @@ from openpilot.cereal import car as car_msg, log
 from openpilot.common.realtime import DT_MDL
 from openpilot.selfdrive.carrot import carrot_functions as module
 from openpilot.selfdrive.carrot.carrot_functions import CarrotPlanner, TrafficState, XState
-from openpilot.selfdrive.carrot.red_light_stop import CONFIRM_FRAMES, GAP_FRAMES, SEEN_FRAMES, SETTLE_FRAMES, EvenStop, RedLightWatch
+from openpilot.selfdrive.carrot.red_light_stop import CONFIRM_FRAMES, GAP_FRAMES, KNOWN_MAX, SEEN_BP, SETTLE_FRAMES, EvenStop, RedLightWatch
 from openpilot.selfdrive.carrot.traffic_stop import TrafficStopModelLeadMatcher
 
+LONG, GAP = SEEN_BP[1], GAP_FRAMES[1]
 NO_LEAD = NS(status=False, dRel=0., vLead=0., aLeadK=0.)
 
 
@@ -75,37 +76,59 @@ def test_answer_of_the_original_check_is_kept():
   assert RedLightWatch().update(True, 10., 8., 30., 0., 0., NO_LEAD) is True
 
 
-def test_hold_bridges_a_short_loss_only():
+def seen(frames):
   watch = RedLightWatch()
-  assert not any(watch.hold(True, True) for _ in range(SEEN_FRAMES))
-  assert all(watch.hold(True, False) for _ in range(GAP_FRAMES))
+  assert not any(watch.hold(True, True) for _ in range(frames))
+  return watch
+
+
+def test_hold_bridges_a_short_loss_only():
+  watch = seen(LONG)
+  assert all(watch.hold(True, False) for _ in range(GAP))
   assert not watch.hold(True, False)       # the light turned green
-  assert not watch.hold(True, True)
+
+
+def test_a_short_false_plan_is_not_held():
+  assert not seen(18).hold(True, False)    # 0.9 s
+  watch = seen(22)                         # 1.1 s: only a part of the gap
+  assert 0 < sum(watch.hold(True, False) for _ in range(GAP)) < GAP
 
 
 def test_hold_lasts_until_the_distance_has_settled():
-  watch = RedLightWatch()
-  for _ in range(SEEN_FRAMES):
-    watch.hold(True, True)
+  watch = seen(LONG)
   assert watch.hold(True, False)
   answers = [watch.hold(True, True) for _ in range(SETTLE_FRAMES + 1)]
   assert answers[:SETTLE_FRAMES - 1] == [True] * (SETTLE_FRAMES - 1) and not answers[-1]
 
 
+@pytest.mark.parametrize("away,resumes", [(5, True), (KNOWN_MAX, False)])
+def test_a_light_that_comes_back_soon_continues_the_stop(away, resumes):
+  watch = seen(KNOWN_MAX)
+  for _ in range(GAP + 1):
+    watch.hold(True, False)
+  assert not any(watch.hold(False, False) for _ in range(away))  # the stop was released
+  assert watch.hold(True, True) == watch.resumed == resumes
+  watch.hold(True, True)
+  assert not watch.resumed                 # the distance is taken over once
+
+
 def test_a_lost_stop_is_not_held_later():
-  watch = RedLightWatch()
-  for _ in range(SEEN_FRAMES - 1):
-    watch.hold(True, True)
+  watch = seen(18)
   assert not watch.hold(True, False)       # released, so there is no distance left
   assert not any(watch.hold(True, True) for _ in range(40))
 
 
-@pytest.mark.parametrize("seen,stopping", [(SEEN_FRAMES - 1, True), (40, False)])
-def test_no_hold_without_a_confirmed_stop(seen, stopping):
-  watch = RedLightWatch()
-  for _ in range(seen):
-    watch.hold(True, True)
-  assert not watch.hold(stopping, False)
+@pytest.mark.parametrize("frames,stopping", [(18, True), (40, False)])
+def test_no_hold_without_a_confirmed_stop(frames, stopping):
+  assert not seen(frames).hold(stopping, False)
+
+
+def test_even_stop_does_not_brake_harder_without_the_light():
+  even = EvenStop()
+  for _ in range(5):
+    before = even.apply(0., -.2, 16., 60.)
+  assert before < -.2 and even.apply(0., -.2, 16., 60., lost=True) == before
+  assert EvenStop().apply(0., -.2, 16., 60., lost=True) == 0.
 
 
 @pytest.mark.parametrize("target", [1., 0., -1., -3.5])
@@ -183,7 +206,7 @@ def test_planner_follows_a_car_that_brakes_for_the_same_light(planner):
 
 
 def test_planner_keeps_braking_through_a_dropout_and_leaves_on_green(planner):
-  for _ in range(20):
+  for _ in range(LONG + 6):
     carrot = planner()
   distance = carrot.stop_dist
   for _ in range(6):
@@ -195,3 +218,15 @@ def test_planner_keeps_braking_through_a_dropout_and_leaves_on_green(planner):
   for _ in range(20):
     carrot = planner(red=False)
   assert carrot.xState == XState.e2eCruise and carrot.trafficState == TrafficState.green
+
+
+def test_planner_takes_up_the_stop_again_when_the_light_comes_back(planner):
+  for _ in range(KNOWN_MAX):
+    carrot = planner()
+  distance = carrot.stop_dist
+  for _ in range(14):
+    carrot = planner(red=False)
+  assert carrot.xState == XState.e2eCruise
+  for _ in range(6):
+    carrot = planner()
+  assert carrot.xState == XState.e2eStop and carrot.stop_dist < distance + 1.

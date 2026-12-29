@@ -750,6 +750,8 @@ class CarrotPlanner:
             # only frames that plan a stop, so the target dead-reckons through them and still converges on the line.
             if self.actual_stop_distance > 10.0 and v[-1] < max(3.0, v[0] * 0.7):
               hold_x = x[31] * np.interp(x[31], [0, 50], [1.0, self.trafficStopAdjustRatio])
+              if self.red_light.resumed:  # lfa2: the distance still contains the plan to go on
+                self.actual_stop_distance = min(self.actual_stop_distance, hold_x)
               self.actual_stop_distance += 0.1 * (hold_x - self.actual_stop_distance)
           elif stop_dist > 10.0:  # 10m 이상일 때만 실제 정지거리를 갱신함.
             self.actual_stop_distance = stop_dist

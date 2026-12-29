@@ -492,7 +492,7 @@ class LongitudinalPlanner:
     before = self.output_a_target
     # The filtered distance still contains the plan to go on after the light was lost for a moment.
     distance = carrot.stop_dist / max(carrot.trafficStopAdjustRatio, .5) if carrot.red_light.holding else carrot._stop_x_rl
-    self.output_a_target = even.apply(before, cs.aEgo, cs.vEgo, distance)
+    self.output_a_target = even.apply(before, cs.aEgo, cs.vEgo, distance, carrot.red_light.lost > 0)
     if self.output_a_target < before:
       self.output_v_target_now = min(self.output_v_target_now, max(0., cs.vEgo + self.output_a_target * self.dt))
       self.a_desired = min(self.a_desired, self.output_a_target)
