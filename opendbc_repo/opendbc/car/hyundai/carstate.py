@@ -30,7 +30,7 @@ from opendbc.car.pedal_interceptor import (PEDAL_INTERCEPTOR_BUS,
 from openpilot.common.params import Params
 from openpilot.common.swaglog import cloudlog
 
-from datetime import datetime
+from datetime import datetime, timedelta, timezone
 from zoneinfo import ZoneInfo
 
 
@@ -270,10 +270,10 @@ def update_canfd_auto_hold_interlock_state(avh_state: int, avh_lamp: int, oem_ho
   return oem_hold_latched, release_grace_frames
 
 
-def _get_legacy_button_capabilities(fingerprint: dict[int, int]) -> tuple[bool, bool, bool]:
+def _get_legacy_button_capabilities(fingerprint: dict[int, int], *, clu11_cruise: bool = False) -> tuple[bool, bool, bool]:
   return (
     LEGACY_LFA_BUTTON_ADDR in fingerprint,
-    LEGACY_CRUISE_BUTTON_ALT_ADDR in fingerprint,
+    not clu11_cruise and LEGACY_CRUISE_BUTTON_ALT_ADDR in fingerprint,
     LEGACY_LFA_BUTTON_ALT_ADDR in fingerprint,
   )
 
@@ -605,8 +605,9 @@ class CarState(CarStateBase):
       ecu_disabled = True
 
 
+    clu11_cruise = any(cfg.safetyParam & HyundaiSafetyFlags.CLU11_CRUISE_BUTTONS for cfg in CP.safetyConfigs)
     self.HAS_LFA_BUTTON, self.CRUISE_BUTTON_ALT, self.CRUISE_BUTTON_LFA = (
-      _get_legacy_button_capabilities(fingerprints[0])
+      _get_legacy_button_capabilities(fingerprints[0], clu11_cruise=clu11_cruise)
     )
 
     cam_bus = CanBus(CP).CAM
@@ -619,6 +620,10 @@ class CarState(CarStateBase):
 
     self.cp_bsm = None
     self.time_zone = "UTC"
+    if self.LOCAL_TIME and CP.flags & HyundaiFlags.CANFD:
+      # Warm the first LOCAL_TIME conversion before the control loop. A non-UTC
+      # offset exercises timestamp's UTC conversion without loading a zone file.
+      datetime(2000, 1, 1, tzinfo=timezone(timedelta(hours=1))).timestamp()
 
     self.cp = None
     self.cp_cam = None

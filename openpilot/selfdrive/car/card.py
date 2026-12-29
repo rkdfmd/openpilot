@@ -78,15 +78,27 @@ def can_comm_callbacks(logcan: messaging.SubSocket, sendcan: messaging.PubSocket
   return can_recv, can_send
 
 
+def card_submaster() -> messaging.SubMaster:
+  # msgq checks for presence, even if the value is "0". Scope MAP_POPULATE to
+  # these subscriptions during single-threaded startup, before ControlIO starts.
+  inherited = "MSGQ_PREALLOC" in os.environ
+  os.environ.setdefault("MSGQ_PREALLOC", "1")
+  try:
+    return messaging.SubMaster(['pandaStates', 'carControl', 'onroadEvents', 'carrotMan', 'longitudinalPlan',
+                                'radarState', 'modelV2', 'drivingModelData', 'xiaogeVision',
+                                'liveParameters', 'livePose', 'selfdriveState', 'lateralPlan'], inline_recv=True)
+  finally:
+    if not inherited:
+      os.environ.pop("MSGQ_PREALLOC", None)
+
+
 class Car:
   CI: CarInterfaceBase
   CP: car.CarParams
 
   def __init__(self, CI=None) -> None:
     self.can_sock = messaging.sub_sock('can', timeout=20)
-    self.sm = messaging.SubMaster(['pandaStates', 'carControl', 'onroadEvents', 'carrotMan', 'longitudinalPlan',
-                                   'radarState', 'modelV2', 'drivingModelData', 'xiaogeVision',
-                                   'liveParameters', 'livePose', 'selfdriveState', 'lateralPlan'], inline_recv=True)
+    self.sm = card_submaster()
     self.pm = messaging.PubMaster(['sendcan', 'carState', 'carParams', 'carOutput', 'customReservedRawData1', 'carrotNativeSignal'])
 
     self.can_rcv_cum_timeout_counter = 0
@@ -134,6 +146,11 @@ class Car:
     openpilot_enabled_toggle = self.params.get_bool("OpenpilotEnabledToggle")
     controller_available = self.CI.CC is not None and openpilot_enabled_toggle and not self.CP.dashcamOnly
     self.CP.passive = not controller_available or self.CP.dashcamOnly
+    # Publish the final gap limit before entering the CAN loop. A synchronous
+    # Params write in CI.init would block the first control frame on fsync.
+    gap_limit = 4 if self.CP.brand == "hyundai" and not self.CP.passive else 3
+    if self.params.get_int("LongitudinalPersonalityMax") != gap_limit:
+      self.params.put_int("LongitudinalPersonalityMax", gap_limit)
     if self.CP.passive:
       safety_config = structs.CarParams.SafetyConfig()
       safety_config.safetyModel = structs.CarParams.SafetyModel.noOutput
