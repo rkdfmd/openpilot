@@ -6,6 +6,7 @@ import pytest
 
 from openpilot.common.control_io import ControlIO, Tuning
 from openpilot.selfdrive.car import hyundai_kick as kick
+from openpilot.selfdrive.car.tests.control_transport import connect_button, connect_lane, SpeedHarness
 from openpilot.selfdrive.car.tests.test_hyundai_kick import output, submitted  # noqa: F401
 from openpilot.selfdrive.carrot.bluetooth.model import CommandReader, atomic_json, read_json
 from openpilot.selfdrive.controls.lib.desire_lib.assistant_lane import AssistantLane
@@ -96,7 +97,7 @@ def test_journal_does_not_grant_on_io_failure_or_revoke(tmp_path, monkeypatch, f
   monkeypatch.setattr(kick, 'RUNTIME', tmp_path)
   def read(path, default):
     if fault == 'cancel':
-      journal.revoke('bluetooth_lane_request', 'tap')
+      lease.session = None
     if fault == 'delay':
       now[0] += .11
     return {}
@@ -104,7 +105,7 @@ def test_journal_does_not_grant_on_io_failure_or_revoke(tmp_path, monkeypatch, f
     raise OSError
   monkeypatch.setattr(kick, 'read_json', read)
   monkeypatch.setattr(kick, 'atomic_json', fail)
-  journal.submit((now[0], 1, 'tap', None, True))
+  journal.submit((now[0], 1))
   io.service()
   assert io.errors == int(fault == 'write')
   assert not journal.ready(1, now[0])
@@ -119,7 +120,7 @@ def test_lease_stall_does_not_reuse_previous_mask(output, tmp_path, monkeypatch)
   gate.bind_io(io)
   gate.update(True, now[0])
   io.service()
-  gate.journal.submit((10., 1, None, None, False))
+  gate.journal.submit((10., 1))
   io.service()
   assert gate.journal.ready(1, now[0])
   previous = gate.owner.session
@@ -138,7 +139,7 @@ def test_button_edges_and_cancellation(tmp_path, channel):
   io = ControlIO(lambda: now[0])
   button = CommandReader(channel, tmp_path)
   button.started = 9.
-  button.bind_io(io)
+  connect_button(button, io)
   def press(index):
     return dict(id=str(index), address='remote', time=now[0], action='blinkerLeft')
   atomic_json(button.path, dict(events=[press(1), press(2)]))
@@ -164,7 +165,7 @@ def test_late_lane_command_never_reappears(tmp_path, delay):
   now = [90.]
   io = ControlIO(lambda: now[0])
   lane = AssistantLane(tmp_path, io.clock, native_signal=True)
-  lane.bind_io(io)
+  connect_lane(lane, io)
   now[0] = 100.
   atomic_json(tmp_path / 'request.json', dict(time=99.05 if delay < .1 else 99.99, id='a' * 43, direction='left'))
   io.service()
@@ -202,9 +203,10 @@ def test_signal_age_includes_handoff_delay(tmp_path, age):
   now = [100.]
   io = ControlIO(lambda: now[0])
   lane = AssistantLane(tmp_path, io.clock, native_signal=True)
-  lane.bind_io(io)
+  connect_lane(lane, io)
   identity = 'a' * 43
   lane.active = dict(direction='left', signal_route='native', id=identity, signal_since=99.5)
+  atomic_json(tmp_path / 'request.json', {'time': 99.5, 'id': identity, 'direction': 'left'})
   atomic_json(tmp_path / 'signal.json', dict(time=99.7, id=identity, direction='left', route='native', confirmed=True))
   io.service()
   now[0] = 99.7 + age
@@ -246,3 +248,289 @@ def test_dash_snapshot_does_not_change_while_queued(tmp_path):
   assert dash.maybe_save(2 * SAVE_INTERVAL_S + 2.)
   io.service()
   assert read_json(dash.path)['counts'][0] == 6 and not io.errors
+
+
+def test_slow_settings_do_not_starve_lease(output):  # noqa: F811
+  io = ControlIO(split=True)
+  entered, release, renewed = Event(), Event(), Event()
+  owner = output[0].owner
+  main = get_ident()
+
+  def read(key):
+    if get_ident() != main:
+      entered.set()
+      assert release.wait(4.)
+    return 1
+
+  def acquire(enabled):
+    owner.held = enabled
+    owner.renewed = io.clock()
+    if enabled:
+      renewed.set()
+
+  owner.acquire = acquire
+  lease = kick.KickLease(io, owner)
+  Tuning(io, NS(get_int=read), ints=('offset',))
+  io.start()
+  try:
+    assert entered.wait(2.)
+    lease.acquire(True)
+    assert renewed.wait(1.)
+    # Remain in the slow read for longer than the lease, renewing from card.
+    end = io.clock() + .27
+    while io.clock() < end:
+      lease.acquire(True)
+      assert not release.wait(.02)
+    assert lease.held and not io.errors
+  finally:
+    release.set()
+    io.close()
+  assert not io.background.errors
+
+
+@pytest.mark.parametrize('native', [False, True])
+@pytest.mark.parametrize('delay', [.05, .08, .11, .21])
+def test_cancel_while_lane_reader_stalled(tmp_path, native, delay):
+  from openpilot.cereal import car, log
+  from openpilot.selfdrive.controls.tests.test_desire_helper_stalk import TestDesireHelperStalkRequest
+  fixture = TestDesireHelperStalkRequest()
+  fixture.setup_method()
+  helper = fixture.helper
+  now = [100.]
+  io = ControlIO(lambda: now[0])
+  lane = helper.assistant_lane = AssistantLane(tmp_path, io.clock, native_signal=native)
+  connect_lane(lane, io)
+  cs = car.CarState(canValid=True, gearShifter='drive', vEgo=25.)
+  state = log.LaneChangeState
+
+  def step():
+    helper.update(cs, NS(), True, .5, fixture.carrot_man, NS(), assistant_valid=True)
+    return helper.lane_change_state
+
+  io.service()
+  assert step() == state.off
+  command = {'id': 'b' * 43, 'direction': 'left', 'time': 100.01}
+  atomic_json(tmp_path / 'request.json', command)
+  now[0] += .05
+  io.service()
+  assert step() == state.preLaneChange
+  if native:
+    now[0] += .05
+    io.service()
+    assert step() == state.preLaneChange and lane.signal_id
+    atomic_json(tmp_path / 'signal.json', dict(command, time=io.clock(), route='native', confirmed=True))
+  io.service()
+  if not native:
+    assert not lane.start_allowed()  # Repeated packet from the PRE observation.
+  now[0] += .01
+  io.service()
+  assert lane.start_allowed()
+  atomic_json(tmp_path / 'cancel.json', {'id': command['id']})
+  # Neither the worker nor a new sample is available to reveal the cancel.
+  assert not lane.start_allowed()
+  now[0] += delay
+  assert step() == state.off
+  io.service()
+  assert step() == state.off and lane.active is None and not io.errors
+
+
+@pytest.mark.parametrize('change', ['prune', 'cancel', 'learn'])
+def test_button_invalidation_before_next_poll(tmp_path, change):
+  now = [10.]
+  io = ControlIO(lambda: now[0])
+  button = CommandReader('lane', tmp_path)
+  button.started = 9.
+  connect_button(button, io)
+  event = {'id': 'first', 'time': 10., 'action': 'laneLeft', 'address': 'remote'}
+  atomic_json(button.path, event)
+  io.service()
+  if change == 'prune':
+    atomic_json(button.path, {'events': []})
+    io.service()  # The authoritative daemon publishes a pruned batch directly.
+  elif change == 'cancel':
+    atomic_json(button.cancelled_path, {'remote': 10.01})
+  else:
+    atomic_json(button.learning_path, {'address': 'remote', 'until': 12.})
+  now[0] += .03
+  assert button.read(now=io.clock()) is None
+  io.service()
+  now[0] += .03
+  assert button.read(now=io.clock()) is None
+  atomic_json(button.path, dict(event, id='second', time=io.clock(), address='other'))
+  io.service()
+  now[0] += .03
+  assert button.read(now=io.clock()) == 'laneLeft' and not io.errors
+
+
+@pytest.mark.parametrize('action', ['speed_set', 'gap_set'])
+@pytest.mark.parametrize('fault', ['cancel', 'missed_poll', 'late_delivery'])
+def test_speed_command_cannot_outlive_cancel_or_stall(tmp_path, action, fault):
+  now = [10.]
+  params = NS(get_int=lambda key: 1 if key == 'LongitudinalPersonality' else 3)
+  speed = SpeedHarness(tmp_path / 'speed', lambda: now[0])
+  speed.service(params)
+  command = {'id': 'c' * 43, 'time': 10., 'action': action, 'value': 100 if action == 'speed_set' else 3}
+  atomic_json(speed.request_path, command)
+  now[0] += .08 if fault == 'missed_poll' else .01
+  speed.service(params)
+  assert speed.pending
+  if fault == 'cancel':
+    atomic_json(speed.root / 'cancel.json', {'id': command['id']})
+  now[0] += .08 if fault == 'late_delivery' else .01
+  assert speed.read(allowed=True, current=80., minimum=30., maximum=160.) is None
+  speed.service(params)
+  assert read_json(speed.root / 'result.json')['status'] == ('cancelled' if fault == 'cancel' else 'expired')
+  assert not speed.pending and not speed.io.errors
+
+
+def test_invalidation_across_processes_and_lost_directory(tmp_path):
+  import subprocess
+  import sys
+  if sys.platform != 'linux':
+    pytest.skip('Device inotify')
+  io = ControlIO()
+  root = tmp_path / 'inputs'
+  path = root / 'cancel.json'
+  sample = io.watch(lambda: 1, changes=(path,))
+  io.service()
+  atomic_json(root / 'result.json', {})
+  assert sample.get(5.) == 1
+  # A different process (e.g. the native Web service) replaces the journal.
+  subprocess.run([sys.executable, '-c', 'import os; os.replace("result.json", "cancel.json")'], cwd=root, check=True)
+  assert sample.get(5.) is None
+  io.service()
+  assert sample.get(5.) == 1
+  root.rename(tmp_path / 'old')
+  root.mkdir()
+  assert sample.get(5.) is None
+  io.service()
+  assert sample.get(5.) is None
+
+
+def test_slow_kick_start_does_not_block_lease_or_revive_a_disabled_session(output, monkeypatch):  # noqa: F811
+  from threading import Thread
+  gate, settings = output
+  now = [10.]
+  io = ControlIO(lambda: now[0], split=True)
+  gate.bind_io(io)
+  entered, release, closed = Event(), Event(), Event()
+  cs = NS(canValid=True, gearShifter='drive', blinkerLever=False, leftBlinker=False, rightBlinker=False)
+
+  def spawn(*args):
+    entered.set()
+    assert release.wait(5.)
+    return NS(close=closed.set, latest=lambda: pytest.fail('revoked session'))
+
+  monkeypatch.setattr(kick, 'Process', spawn)
+  assert gate.request(cs, now[0], True, True) == 0
+  task = Thread(target=io.background.service)
+  task.start()
+  try:
+    assert entered.wait(2.)
+    for i in range(60):
+      now[0] += .01
+      settings['CanfdBlinkerKick'] = i != 15
+      gate.owner.owner.renewed = now[0]
+      gate.owner.acquire(True)
+      io.service()
+      assert gate.owner.held
+      assert gate.request(cs, now[0], True, True) == 0
+    assert task.is_alive()
+  finally:
+    release.set()
+    task.join(2.)
+  assert closed.is_set() and gate.worker is None
+  assert not io.errors and not io.background.errors
+
+
+def test_indicator_and_buttons_keep_up_while_assistant_stalls(tmp_path):
+  from openpilot.selfdrive.car.tests.control_transport import Socket
+  from openpilot.selfdrive.carrot import assistant_publisher
+  from openpilot.selfdrive.carrot.bluetooth.model import CommandWriter
+  from openpilot.selfdrive.carrot.control_messages import Latest
+  from openpilot.selfdrive.carrot.indicator_messages import indicator_message, indicator_state
+
+  now = [20.]
+  def clock():
+    return now[0]
+
+  web, buttons, lamps = Socket(), Socket(), Socket()
+  writer = CommandWriter(tmp_path, pm=buttons)
+  reader = CommandReader('lane', tmp_path)
+  reader.started = clock()
+  reader.bind_cereal(sock=buttons, clock=clock)
+  indicator = Latest('carrotIndicator', indicator_state, clock, sock=lamps)
+  speed = SpeedHarness(tmp_path / 'speed', clock)
+  speed.bind_cereal(ControlIO(clock), NS(), sock=web)
+  atomic_json(speed.request_path, dict(time=clock(), id='d' * 43, action='speed_set', value=100))
+  old = assistant_publisher.build(tmp_path, clock())
+  seen = []
+  for i in range(60):
+    now[0] += .01
+    lamps.send('carrotIndicator', indicator_message(False, clock(), dict(mask=1, time=clock()), None))
+    if i in (10, 40):
+      writer.send('remote', 'laneLeft', clock())
+    writer.broadcast(clock())
+    action = reader.read(now=clock())
+    if action:
+      seen.append(action)
+    assert indicator.get(.1)['time'] == clock()
+    speed.poll()
+    assert not speed.pending
+  assert seen == ['laneLeft', 'laneLeft']
+  web.send('carrotAssistant', old)
+  speed.poll()
+  assert not speed.pending
+  web.send('carrotAssistant', assistant_publisher.build(tmp_path, clock()))
+  speed.poll()
+  assert speed.pending and speed.read(allowed=True, current=80, minimum=30, maximum=160) is None
+  assert speed.outbox[-1]['status'] == 'expired'
+
+
+def test_live_params_store_read_only_on_invalidation(tmp_path):
+  import sys
+  if sys.platform != 'linux':
+    pytest.skip('Device inotify')
+  reads = []
+
+  def read(key):
+    reads.append(key)
+    return int((tmp_path / key).read_text())
+
+  for key in ('enabled', 'mode'):
+    (tmp_path / key).write_text('1')
+  params = NS(get_int=read, get_bool=lambda k: bool(read(k)), get_param_path=lambda k: str(tmp_path / k))
+  io = ControlIO(lambda: 100.)
+  settings = Tuning(io, params, live=('enabled',), live_ints=('mode',))
+  reads.clear()
+  assert settings.get_bool('enabled') and settings.get_int('mode') == 1 and not reads
+  (tmp_path / 'enabled').write_text('0')
+  assert not settings.get_bool('enabled') and reads == ['enabled']
+  io.service()
+  reads.clear()
+  assert not settings.get_bool('enabled') and not reads
+  (tmp_path / 'mode').write_text('3')
+  assert settings.get_int('mode') == 3 and reads == ['mode']
+
+
+def test_bad_cancel_and_later_cereal_revocation(tmp_path):
+  from openpilot.selfdrive.carrot import assistant_publisher
+  params = NS(get_int=lambda _: 2)
+  speed = SpeedHarness(tmp_path / 'speed', lambda: 20.)
+  for name in ('a', 'b'):
+    identity = name * 43
+    atomic_json(speed.request_path, dict(id=identity, time=20., action='speed_set', value=95))
+    if name == 'a':
+      (speed.root / 'cancel.json').write_bytes(b'{')
+    if name == 'b':
+      (speed.root / 'cancel.json').unlink()
+      speed = SpeedHarness(tmp_path / 'speed', lambda: 20.)
+    speed.service(params)
+    if name == 'b':
+      revoked = assistant_publisher.build(tmp_path, 20.)
+      revoked.carrotAssistant.speed.cancelled = identity
+      speed.sock.send('carrotAssistant', revoked)
+      speed.poll()
+    assert speed.pending
+    assert speed.read(allowed=True, current=80., minimum=30., maximum=160.) is None
+    assert speed.outbox[-1]['status'] == 'cancelled'

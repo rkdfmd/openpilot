@@ -1,6 +1,6 @@
 """Coordinate native Kick output with external adapters and model lamp isolation."""
 from collections import deque
-from openpilot.common.tbt_signal import lane_request
+from openpilot.common.tbt_signal import TBT_RIGHT
 from openpilot.common.runtime_diagnostics import PhaseTiming
 from openpilot.selfdrive.car.bluetooth_tap import BluetoothTap
 
@@ -64,7 +64,7 @@ class KickLease:
 
 
 def write_mask(value, valid=None):
-  stamp, direction, bluetooth, tbt, clear = value
+  stamp, direction = value
   path = RUNTIME / 'boundary-indicator.json'
   previous = read_json(path, {})
   previous = previous if isinstance(previous, dict) else {}
@@ -72,34 +72,16 @@ def write_mask(value, valid=None):
   if type(mask) is not int or mask not in (1, 2, 3) or not 0 <= stamp - previous.get('time', -100.) < 20:
     mask = 0
   journal = {'time': stamp, 'direction': direction, 'mask': mask | direction}
-  if tbt and (clear or lane_request(previous, stamp) == tbt):
-    journal['tbt_lane_request'] = tbt
-  if bluetooth:
-    journal['bluetooth_lane_request'] = bluetooth
   if valid is None or valid():
     atomic_json(path, journal)
 
 
-def revoke(key, identity):
-  path = RUNTIME / 'boundary-indicator.json'
-  previous = read_json(path, {})
-  if isinstance(previous, dict) and previous.get(key) == identity:
-    previous.pop(key)
-    atomic_json(path, previous)
-
-
 class KickJournal:
-  """Ordered revocations and a replaceable mask. A submission is not an acknowledgement."""
+  """Only persist lamp isolation across restarts. A submission is not an acknowledgement."""
   def __init__(self, io, lease):
     self.lease = lease
     self.pending = self.confirmed = None
-    self.revocations = deque(maxlen=8)
     io.every(self.service)
-
-  def revoke(self, key, identity):
-    # Revoking lane permission must not break an ongoing lamp-only hold.
-    self.pending = None
-    self.revocations.append((key, identity))
 
   def submit(self, value):
     self.pending = (self.lease.session, value)
@@ -110,13 +92,11 @@ class KickJournal:
             0 <= now - ack[2] < .2 and self.lease.held)
 
   def service(self):
-    while self.revocations:
-      revoke(*self.revocations.popleft())
     pending = self.pending
     if pending is None:
       return
     session, value = pending
-    stamp, direction = value[:2]
+    stamp, direction = value
     if self.confirmed == (session, direction, stamp):
       return
     def valid():
@@ -155,11 +135,15 @@ class KickOutput:
     self.driver_counts = [0, 0]
     self.source_counts = None
     self.worker = None
+    self.source_session = None
+    self.source = (None, None)
+    self.managed = False
     self.worker_retry = self.feedback_at = 0.
     self.record = {}
     self.seen = deque(maxlen=256)
     self.request_id = None
     self.tbt_lane_id = None
+    self.tbt_admitted = False
     self.bluetooth_lane_id = self.bluetooth_lane_device = None
     self.bluetooth_tap = None
     self.request_side = 0
@@ -173,16 +157,44 @@ class KickOutput:
   def bind_io(self, io):
     self.owner = KickLease(io, self.owner)
     self.journal = KickJournal(io, self.owner)
+    self.managed = True
+    io.background.every(lambda: self._manage_source(io.clock()), .05)
 
-  def _revoke(self, key, identity):
-    if self.journal is not None:
-      self.journal.revoke(key, identity)
-      self.last_journal = 0.
-    else:
+  def _manage_source(self, now):
+    # Only the settings worker starts, polls and reaps processes. A new
+    # enable session cannot inherit a source that was still starting at OFF.
+    wanted = self.source_session
+    session, worker = self.source
+    if worker is not None:
+      if session is not wanted or worker.process.poll() is not None:
+        self.source = (None, None)
+        self.worker_retry = now + 1.
+        worker.close()
+      return
+    if wanted is not None and now >= self.worker_retry:
       try:
-        revoke(key, identity)
+        worker = Process('blink_source.py', 'kick')
       except OSError:
-        pass  # Permission expires after 200 ms even if the journal is unavailable.
+        self.worker_retry = now + 5.
+        return
+      if wanted is self.source_session:
+        self.source = (wanted, worker)
+      else:
+        worker.close()
+
+  def lane_permission(self, now):
+    # Permission belongs to this accepted transmission. Neither the lamp mask
+    # nor a queued/stalled write can extend it into another request.
+    if not (self.owner.held and self.ready and self.request_id is not None and self.accepted_id == self.request_id
+            and fresh(self.last_sent, now, .2) and fresh(self.record.get('stamp'), now, .2) and self.record.get('ok') is True):
+      return 0
+    if self.bluetooth_lane_live(now):
+      return self.request_side - 2
+    hold = self.record.get('hold')
+    if (self.tbt_admitted and isinstance(hold, dict) and self.tbt_lane_id == self.request_id == self.record.get('tbt_lane_request') == hold.get('id')
+        and hold.get('source') == 'lane' and hold.get('direction') == 'right'):
+      return TBT_RIGHT
+    return 0
 
   def observe_driver(self, frames, cs, now):
     if not self.configured:
@@ -234,6 +246,13 @@ class KickOutput:
           self.driver_stamp = stamp / 1e9
     cs.turnSignalDriverValid = exclusive and self.driver_direction is not None and 0 <= now - self.driver_stamp < .35
     cs.turnSignalDriverDirection = self.driver_direction if cs.turnSignalDriverValid else 0
+    permission = self.lane_permission(now) if cs.turnSignalDriverValid and not self.driver_direction else 0
+    if self.journal is not None:
+      ack = self.journal.confirmed
+      if ack is not None and self.journal.ready(ack[1], now):
+        cs.kickIndicatorMask, cs.kickIndicatorMaskMonoTime = ack[1], int(ack[2] * 1e9)
+    cs.kickLaneRequest = permission
+    cs.kickLaneRequestMonoTime = int(self.last_sent * 1e9) if permission else 0
     if self.stalk_address == ALT_STALK and cs.turnSignalDriverValid:
       cs.blinkerLever = 1 if self.driver_tap else 2 if self.driver_direction else 0
     cs.leftBlinkerStalkCount, cs.rightBlinkerStalkCount = self.driver_counts
@@ -264,16 +283,16 @@ class KickOutput:
   def request(self, cs, now, initialized, ready, *, clock=None, model=None, lateral_active=False):
     """Translate the existing source's fresh hold/tap into a leased SPAS direction."""
     enabled = self.configured and self.params.get_bool('IsOnroad') and self.params.get_bool('CanfdBlinkerKick')
-    if self.worker is not None and (not enabled or self.worker.process.poll() is not None):
-      self.worker.close(wait=False)
-      self.worker = None
-      self.record = {}
-      self.worker_retry = now + 1.
-    if enabled and initialized and self.worker is None and now >= self.worker_retry:
-      try:
-        self.worker = Process('blink_source.py', 'kick')
-      except OSError:
-        self.worker_retry = now + 5.
+    if not enabled:
+      self.source_session = None
+    elif initialized and self.source_session is None:
+      self.source_session = object()
+    if not self.managed:
+      self._manage_source(now)
+    session, worker = self.source
+    worker = worker if session is self.source_session else None
+    if self.worker is not worker:
+      self.worker, self.record = worker, {}
     record = self.worker.latest() if self.worker is not None else None
     # The producer may publish while latest() drains the socket. Judge its
     # timestamp after the read, using the caller's live or replay clock.
@@ -306,12 +325,9 @@ class KickOutput:
       opposite = cs.rightBlinker if self.request_side == 3 else cs.leftBlinker
       ended = not healthy or not continuing or opposite or now - self.request_started >= 300.
       if self.bluetooth_lane_id is not None and (ended or not self.bluetooth_lane_live(now)):
-        self._revoke('bluetooth_lane_request', self.bluetooth_lane_id)
         self.bluetooth_lane_id = self.bluetooth_lane_device = None
       if self.tbt_lane_id is not None and (ended or record.get('tbt_lane_request') != self.tbt_lane_id):
-        # Keep remaining flashes isolated after cancellation or handover. Only
-        # the short steering permission is removed, never its ownership mask.
-        self._revoke('tbt_lane_request', self.tbt_lane_id)
+        self.tbt_admitted = False
         self.tbt_lane_id = None
       if ended:
         if self.event is not None:
@@ -331,6 +347,7 @@ class KickOutput:
       if healthy and self.request_id is None and fresh(candidate.get('time'), now, .4) and not (cs.leftBlinker or cs.rightBlinker):
         self.request_id, self.request_side = ident, side
         self.request_started, self.tap_until = now, now + 1.6
+        self.tbt_admitted = False
         self.tbt_lane_id = (ident if side == 4 and isinstance(hold, dict) and hold.get('source') == 'lane' and
                             record.get('tbt_lane_request') == ident else None)
         self.first_sent = None
@@ -384,15 +401,10 @@ class KickOutput:
       return frames
     if self.owner.held:
       try:
+        if direction == 2 and self.tbt_lane_id is not None and model is not None and not model.meta.indicatorIsolationMask:
+          self.tbt_admitted = True
         if direction != self.direction or now - self.last_journal >= .1:
-          hold = self.record.get('hold') or {}
-          tbt = (direction == 2 and self.ready and self.tbt_lane_id is not None and
-                 self.request_id == self.tbt_lane_id == self.record.get('tbt_lane_request') == hold.get('id') and
-                 hold.get('source') == 'lane' and hold.get('direction') == 'right' and self.record.get('ok') is True and
-                 fresh(self.record.get('stamp'), now, .2))
-          bluetooth = self.bluetooth_lane_id if self.bluetooth_lane_live(now) and direction + 2 == self.request_side else None
-          value = (now, direction, bluetooth, self.tbt_lane_id if tbt and model is not None else None,
-                   model is not None and model.meta.indicatorIsolationMask == 0)
+          value = (now, direction)
           if self.journal is None:
             write_mask(value)
           else:
