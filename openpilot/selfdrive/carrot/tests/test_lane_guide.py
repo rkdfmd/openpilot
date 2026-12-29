@@ -424,6 +424,61 @@ def test_level_3_asks_for_one_lane_and_holds_the_left_turn_control_back():
   assert (serv.atcType, serv.debugText) == ("fork left", "길")
 
 
+def test_the_painted_arrows_reach_the_decision():
+  """Our lane only leads right, and one more lane is counted on the right: held although that lane has just begun."""
+  for ours, held in ((RIGHT, True), (STRAIGHT | RIGHT, False)):
+    car = Car(2)
+    serv = car.drive(4.0, "fork right", navi((900, [STRAIGHT, ours, RIGHT], (1, 2), ())), xTurnInfo=4, xDistToTurn=900)
+    assert serv.lane_guide.point.turns == (STRAIGHT, ours, RIGHT) and serv.lane_guide_ego.right.beside_m < 500
+    assert (serv.atcType == "fork right prepare") == held
+
+
+def turn_cues(car, *phases):
+  """What selfdrived makes the voice and the indicator for the turn of: "turn" after anything but " prepare"."""
+  last, cues = "", []
+  for frames, atc, distance in phases:
+    for _ in range(frames):
+      now = car.drive(DT, atc, xDistToTurn=distance).atcType
+      if now != last and "prepare" not in now and "prepare" not in last and "turn" in now and "turn" not in last:
+        cues.append(now)
+      last = now
+  return cues, last
+
+
+def test_the_turn_is_still_announced_after_the_turn_control_was_held():
+  car = Car(2)
+  car.drive(4.0, "atc right", navi((300, [STRAIGHT, RIGHT, RIGHT], (1, 2), ())), xTurnInfo=2, xDistToTurn=300)
+  assert car.serv.atcType == "atc right prepare"
+  assert turn_cues(car, (3, "atc right", 180), (6, "turn right", 60)) == (["turn right"], "turn right")
+  assert turn_cues(Car(1), (3, "atc right", 180), (1, "turn right", 60)) == (["turn right"], "turn right")  # never held: at once
+
+
+def test_too_slow_for_our_own_change_the_left_turn_control_still_asks_the_driver():
+  car = Car(3)
+  message = navi((400, [LEFT, STRAIGHT, STRAIGHT], (0,), ()))
+  assert car.drive(2.0, "atc left", message, xTurnInfo=1, xDistToTurn=400).atcType == "atc left prepare"
+  car.sm['carState'].vEgo = 38 / 3.6
+  assert car.drive(0.5, "atc left").atcType == "atc left prepare"
+  car.sm['carState'].vEgo = 36 / 3.6
+  assert car.drive(0.5, "atc left").atcType == "atc left" and car.serv.lane_guide_wanted == "left"
+  car.sm['carState'].vEgo = 39 / 3.6
+  assert car.drive(0.5, "atc left").atcType == "atc left"
+
+
+def test_the_left_turn_control_takes_over_where_our_change_has_not_begun_in_time():
+  car = Car(3)
+  car.sm['carState'].leftBlindspot = True  # ours cannot begin
+  serv = car.drive(1.0, "fork left", navi((400, [LEFT, STRAIGHT, STRAIGHT], (0,), ())), xTurnInfo=3, xDistToTurn=400)
+  assert serv.atcType == "fork left prepare" and serv.lane_guide.distance > 9 * 25 + 20
+  serv = car.drive(6.0, "fork left")
+  assert serv.atcType == "fork left" and serv.lane_guide_wanted == "left"
+  car = Car(3)
+  car.drive(4.0, "fork left", navi((500, [LEFT, STRAIGHT, STRAIGHT], (0,), ())), xTurnInfo=3, xDistToTurn=500)
+  serv = car.drive(7.0, "fork left")  # ours has begun: it is not disturbed
+  assert (serv.carrotCmd, serv.carrotArg, serv.atcType) == ("OVERTAKE", "LEFT", "fork left prepare")
+  assert serv.lane_guide.distance < 9 * 25 + 20
+
+
 def test_unreadable_inputs_change_nothing():
   car = Car(3)
   car.sm['modelV2'] = None

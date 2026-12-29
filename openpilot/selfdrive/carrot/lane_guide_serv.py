@@ -5,15 +5,18 @@ of a lane that leads there already, an earlier start when it is two or more lane
 recommended lane, one lane at a time.
 """
 import math
+from dataclasses import replace
 
 import numpy as np
 
 from openpilot.selfdrive.carrot.auto_overtake import LC_FINISHING, LC_STARTING
 from openpilot.selfdrive.carrot.auto_overtake_lane import LanePosition
 from openpilot.selfdrive.carrot.lane_guide import (
-  EDGE_STD_MAX, SAME_POINT_M, EgoLane, Guide, LanePoint, RoadView, decide, guide_text, keeps_right_change_away, lane_points,
+  EDGE_STD_MAX, SAME_POINT_M, EgoLane, Guide, RoadView, decide, guide_text, keeps_right_change_away, lane_points,
 )
-from openpilot.selfdrive.carrot.lane_guide_move import LEVEL_ATC, LEVEL_DISPLAY, LEVEL_MOVE, SETTLE, LaneMove
+from openpilot.selfdrive.carrot.lane_guide_move import (
+  END_M, END_TIME_S, IDLE, KEEP_KPH, LEVEL_ATC, LEVEL_DISPLAY, LEVEL_MOVE, READY_S, SETTLE, START_KPH, LaneMove,
+)
 
 NAVI_TIMEOUT_S = 2.0      # carrotNavi comes twice a second or more
 RECEIPT_MAX_S = 60.0      # the app may send a group only once; the distance is driven down from then on
@@ -22,6 +25,8 @@ SHOW_HIGHWAY_M = 2000.0
 SHOW_CITY_M = 500.0
 HOLD_AFTER_S = 0.5        # the turn control is held back once that is right for so long
 HOLD_KEEP_S = 1.0         # and released this much later, so that a lane estimate that wavers does not start a change
+LEFT_TIME_S = END_TIME_S + READY_S + 1.0  # not even announced this close, our change to the left is unlikely to begin
+TURN_CUE_S = 0.15         # a held turn control says "atc" for so long before "turn"
 TEXT_STEADY_S = 0.4
 PASSED_M = 40.0
 STRAIGHT_BIT = 0x08
@@ -40,6 +45,9 @@ class LaneGuideServMixin:
     self.lane_guide_time = -math.inf
     self.lane_guide_hold_since = None
     self.lane_guide_hold_until = -math.inf
+    self.lane_guide_held = False      # the last frame said " prepare" because of us
+    self.lane_guide_cue_until = -math.inf
+    self.lane_guide_left = False      # fast enough for our own change to the left
     self.lane_guide_step = 0
     self.lane_guide_before = None     # the nearest point in the last frame
     self.lane_guide_wanted = None
@@ -70,16 +78,14 @@ class LaneGuideServMixin:
       if age > RECEIPT_MAX_S:
         self.lane_guide_points = ()
         return
-      known = {(p.count, p.recommended, p.arrows, p.distance): end for p, end in self.lane_guide_points}
+      known = dict(self.lane_guide_points)
       self.lane_guide_points = tuple(
-        (p, known.get((p.count, p.recommended, p.arrows, p.distance), self.lane_guide_driven - max(0.0, v_ego) * age + p.distance))
-        for p in lane_points(navi))
+        (p, known.get(p, self.lane_guide_driven - max(0.0, v_ego) * age + p.distance)) for p in lane_points(navi))
     except (AttributeError, KeyError, TypeError, ValueError):
       self.lane_guide_points, self.lane_guide_key = (), None
 
   def _lane_guide_ahead(self):
-    points = tuple(LanePoint(end - self.lane_guide_driven, p.count, p.recommended, p.arrows)
-                   for p, end in self.lane_guide_points if end > self.lane_guide_driven)
+    points = tuple(replace(p, distance=end - self.lane_guide_driven) for p, end in self.lane_guide_points if end > self.lane_guide_driven)
     before, self.lane_guide_before = self.lane_guide_before, points[0] if points else None
     if before is not None and before.distance < PASSED_M and (not points or points[0].distance > before.distance + PASSED_M):
       self._lane_guide_passed(before)
@@ -160,8 +166,20 @@ class LaneGuideServMixin:
     """
     move = self.lane_guide_move
     hold = move.busy or move.state == SETTLE  # the lines beside the new lane are not known yet
+    held, self.lane_guide_held = self.lane_guide_held, False
+    if self.atcType in ("turn left", "turn right"):
+      # The voice and the indicator for the turn start when "atc" becomes "turn", not from " prepare".
+      if held:
+        self.lane_guide_cue_until = now + TURN_CUE_S
+      if now < self.lane_guide_cue_until:
+        self.atcType = self.atcType.replace("turn", "atc")
+      return
     if self.atcType in ("fork left", "atc left"):
-      hold |= self.lane_guide_wanted == "left"  # it would wait for the driver with the indicator on
+      # It waits for the driver with the indicator on, which would keep our own change from starting. It takes over where ours
+      # is too slow or has not begun in time.
+      self.lane_guide_left = inp.v_ego * 3.6 >= (KEEP_KPH if self.lane_guide_left else START_KPH)
+      in_time = move.state != IDLE or self.lane_guide.distance >= LEFT_TIME_S * inp.v_ego + END_M
+      hold |= self.lane_guide_wanted == "left" and self.lane_guide_left and in_time
     elif self.atcType in ("fork right", "atc right"):
       needless = self._lane_guide_before_turn() and keeps_right_change_away(self.lane_guide, self.lane_guide_ego, self.lane_guide_highway)
       if self.lane_guide_level < LEVEL_ATC or not needless:
@@ -176,6 +194,7 @@ class LaneGuideServMixin:
     # Its running change is never touched. It ends as usual, only the next one does not follow at once.
     if hold and (move.busy or inp.lc_state != LC_STARTING):
       self.atcType += " prepare"
+      self.lane_guide_held = True
 
   def _lane_guide_steady(self, now, text):
     """Right on the line our lane can change back and forth for a moment."""
