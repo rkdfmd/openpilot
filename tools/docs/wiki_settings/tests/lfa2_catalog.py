@@ -29,6 +29,7 @@ LFA2_SETTINGS = frozenset({
   "VehicleNaviAtcOvertakeRightFirst",
   "VehicleNaviAtcDistOffset",
   "LatEnabledKeep",
+  "LaneGuideMode",
 })
 
 

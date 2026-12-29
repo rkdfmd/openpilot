@@ -45,3 +45,8 @@ def test_draws_without_a_destination_and_hides_stale_data(monkeypatch):
   sm.alive = {"carrotMan": False}
   mod.draw_overtake_status(rect, sm, None)
   assert len(drawn) == 1
+
+
+def test_lane_guidance_is_a_sentence_with_underscores():
+  assert mod.overtake_status("강남대로 차로:현재_2/4차로,_권장_1차로_(왼쪽_1칸)") == "현재 2/4차로, 권장 1차로 (왼쪽 1칸)"
+  assert mod.overtake_status("차로:차로_이동_대기:_왼쪽_뒤차") == "차로 이동 대기: 왼쪽 뒤차"

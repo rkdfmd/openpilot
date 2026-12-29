@@ -5,6 +5,7 @@ inherits this mixin and calls read_auto_overtake_params() and update_auto_overta
 
 AutoOvertake shares carrotMan's single command slot (carrotCmdIndex/carrotCmd/carrotArg): it holds
 "OVERTAKE LEFT/RIGHT/NONE" level-triggered for DesireHelper and writes one-shot "BOOST <km/h>" for cruise.
+The lane guidance (lane_guide_serv.py) asks for its changes through the same held request while AutoOvertake is idle.
 """
 import math
 
@@ -13,6 +14,7 @@ from openpilot.selfdrive.carrot.auto_overtake import (
 )
 from openpilot.selfdrive.carrot.auto_overtake_button import OVERTAKE_ACTIVE_PARAM
 from openpilot.selfdrive.carrot.auto_overtake_tracks import ONCOMING_SPEED, side_cars
+from openpilot.selfdrive.carrot.lane_guide_serv import LaneGuideServMixin
 from openpilot.selfdrive.carrot.signal_road_policy import navi_motorway
 
 OVERTAKE_EXIT_GUARD_M = 2000.0
@@ -27,12 +29,13 @@ RATIO_FILTER = 0.01       # 5 s at 20 Hz
 OVERTAKE_DISABLED = (False, 5, 5, 10, 3, 0, False)
 
 
-class AutoOvertakeServMixin:
+class AutoOvertakeServMixin(LaneGuideServMixin):
   def read_auto_overtake_params(self):
     # Stock-navi guidance uses its own AutoOvertake values when ATC Settings Source is on.
     self.auto_overtake_settings = self._read_overtake_settings("AutoOvertake")
     self.auto_overtake_settings_vnavi = self._read_overtake_settings("VehicleNaviAtcOvertake")
     self.overtake_switched_on = self._get_bool_param(OVERTAKE_ACTIVE_PARAM, False)  # long LFA press, off at every start
+    self.read_lane_guide_params()
 
   def _read_overtake_settings(self, prefix):
     return (
@@ -123,7 +126,8 @@ class AutoOvertakeServMixin:
       self.overtake_seen_index = self.carrotCmdIndex
       if self.carrotCmdIndex != self.overtake_cmd_index:
         self.overtake_foreign_time = now
-    if not ao.enabled and ao.state == "idle" and ao.lane == "NONE" and not ao.boost_active:
+    guiding = getattr(self, "lane_guide_level", 0) > 0 or (hasattr(self, "lane_guide_move") and self.lane_guide_move.busy)
+    if not guiding and not ao.enabled and ao.state == "idle" and ao.lane == "NONE" and not ao.boost_active:
       self.overtake_status = "idle"
       if self.carrotCmd == "OVERTAKE" and self.carrotArg != "NONE":
         self._overtake_write("OVERTAKE", "NONE")
@@ -132,13 +136,25 @@ class AutoOvertakeServMixin:
       inp = self._overtake_input(sm, CS, now, highway, enforcement, exit_near, limit_kph)
     except (AttributeError, IndexError, TypeError, ValueError):
       inp = OvertakeInput(now=now)  # unreadable inputs: inactive, every gate closed
+    if guiding:
+      # A change that the route needs comes first: no new pass, like close to an exit.
+      inp.exit_near |= self.update_lane_guide(sm, inp, now, highway)
     out = ao.update(inp)
+    lane = self.lane_guide_request(inp, ao) if guiding else out.lane
     effective = self.carrotArg if self.carrotCmd == "OVERTAKE" else "NONE"
-    if out.lane != effective:
-      self._overtake_write("OVERTAKE", out.lane)
+    if lane != effective:
+      self._overtake_write("OVERTAKE", lane)
     elif out.boost_kph is not None:
       self._overtake_write("BOOST", str(int(out.boost_kph)))
     self.overtake_status = out.status
+    said = self.debugText
+    self._show_overtake(ao, out, now)
+    if guiding:
+      self.lane_guide_atc(now, inp)
+      if out.status == "idle":
+        self.show_lane_guide(now, said)
+
+  def _show_overtake(self, ao, out, now):
     if now - self.overtake_switch_time < SWITCH_SHOW_S:
       self.debugText += f" 자동추월:{'켜짐' if ao.switched_on else '꺼짐'}"
     elif out.status == "pass" and ao.return_reason is not None:
@@ -148,7 +164,7 @@ class AutoOvertakeServMixin:
       self.debugText += f" OT:{out.status}"
     elif now < ao.ended_until and ao.ended_reason:
       self.debugText += f" 추월{'완료' if ao.last_event in DONE_LABELS else '종료'}:{ao.ended_reason}"
-    elif ao.block_reason != REASON_NO_SLOW_LEAD:
+    elif ao.enabled and ao.block_reason != REASON_NO_SLOW_LEAD:
       # Held up by a slower lead: show which gate is closed, next to the road name.
       reason = ao.block_reason
       if reason == REASON_EXIT_NEAR and getattr(self, "xDistToTurn", 0) > 0:

@@ -36,6 +36,30 @@ Stock Navi ATC has the same set as `VehicleNaviAtcOvertake` (vNAVI Auto Overtake
 > [!IMPORTANT]
 > A turn signal tells other road users what you intend to do, but it is also a **lane-change request** to openpilot. Check the mirrors and blind spot and select a safe gap before signaling. If you signal first and check later, the maneuver may begin immediately depending on your settings.
 
+## Lane guidance (`LaneGuideMode`)
+
+The Carrot app's lane arrows (how many lanes there are and which ones the route may use) are combined with the road edges and lane lines that the camera sees to work out the current lane. The default is 1.
+
+| Value | Behavior |
+| --- | --- |
+| 0 | Off |
+| 1 | Show only, e.g. `현재 2/4차로, 권장 1차로 (왼쪽 1칸)` (lane 2 of 4, recommended lane 1, one to the left). Vehicle control does not change |
+| 2 | 1 + ATC correction. The automatic right change is held when the car is already in a lane that leads right or the recommended lanes are to the left. Two or more lanes to the right start about 12 s earlier per lane |
+| 3 | 2 + automatic changes to the recommended lane, one lane at a time, also to the left |
+
+The current lane is known once the yellow line or median on the left, or the edge of the road on the right, is seen. It moves by one with every line that the car crosses. While unsure, a range such as `현재 2~3/4차로` is shown, and only a decision that holds for every lane of the range is used. Without lane data from the app, with data that does not fit the visible road, or with an unknown lane, ATC works as before. For a left turn on an ordinary road without lane data the leftmost lane is the target. A shared straight and left-turn lane is kept if the app marks it as usable. To the right, ATC is not held in the last lane, nor in a lane that also goes straight on while the lane to its right is less than 500 m old: the exit lane may begin beside it.
+
+With 3, a change by one lane is due from about 1.3 km ahead at 100 km/h on a motorway and 550 m at 50 km/h on an ordinary road, and about 12 s earlier for every further lane. `차로 이동 준비: 왼쪽` (preparing) is shown for 2 s after these conditions have held for 1.5 s, then the change is requested. As with auto overtake, the car moves only after three real flashes of the indicator (`AutoBlinkerControl` 2).
+
+- At least 40 km/h, steering and speed control active, and no driver input at the brake, accelerator, wheel or indicator
+- The line to cross is white and dashed and the next lane has been there for 100 m or more. It never moves into a lane that has just begun, which may be an earlier exit or a turning lane
+- No BSD warning, no car close behind or closing in, enough room ahead, no car that has just left the sensors' view beside us, and no oncoming traffic on the left
+
+Otherwise the reason is shown, e.g. `차로 이동 대기: 왼쪽 뒤차` (waiting: car behind on the left). A car that appears before the line is crossed, or braking, cancels the change; steering against it stops further attempts for a minute. No change starts right before the junction (about 6 s plus 20 m). Auto overtake does not start while a change is due.
+
+> [!WARNING]
+> This is an experimental feature checked in simulation only. Use 1 first and compare the display with the real lane before using 2 or 3. The car sees only about 25 m to the rear and cannot detect a fast car approaching from farther back. Check the mirrors and be ready to drive yourself at any time.
+
 ## Manual lane-change indicator (trial)
 
 Cruise CANCEL stops automatic indicator requests and releases an automatic hold. Parking maneuvers no longer trigger an indication until SET/RES or +/− clears the cruise cancel state. The stock lever and explicit Bluetooth indicator buttons remain available.

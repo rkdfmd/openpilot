@@ -17,7 +17,8 @@ struct Case {
     change: fn(&mut UiSnapshot),
 }
 
-const CASES: [Case; 4] = [
+const CASES: [Case; 5] = [
+    Case { name: "lanes", bright: true, text: "현재 2~3/4차로, 권장 1·2차로 (왼쪽 1칸)", change: |_| {} },
     Case { name: "waiting", bright: false, text: "추월 대기: 앞차가까움", change: |_| {} },
     Case {
         name: "moving",

@@ -77,6 +77,9 @@ mod tests {
             ("자동추월 켜짐", ACTIVE),
             ("추월 준비: 왼쪽(오른쪽재시도대기)", ACTIVE),
             ("추월: 왼쪽 이동", ACTIVE),
+            ("현재 2/4차로, 권장 1차로 (왼쪽 1칸)", ACTIVE),
+            ("차로 이동 준비: 왼쪽", ACTIVE),
+            ("차로 이동 대기: 왼쪽 뒤차", WAITING),
         ] {
             assert_eq!(color(text), expected, "{text}");
         }

@@ -28,6 +28,8 @@ const REASONS: [(&str, &str); 9] = [
     ("추월대기:", "추월 대기: "),
     ("복귀대기:", "복귀 대기: "),
 ];
+/// 차로 안내(`carrot/lane_guide_serv.py`): 문장 하나를 빈칸 대신 밑줄로 이어 보낸다
+const LANES: &str = "차로:";
 const DONE: [(&str, &str); 2] = [("오른쪽차로유지", "오른쪽 차로 유지"), ("원래차로", "원래 차로 복귀")];
 
 /// 메시지가 끊겨도 지워야 하므로 프레임마다 부른다.
@@ -45,6 +47,7 @@ pub(super) fn split(road_name: &str) -> (&str, &str) {
     let start = text.rfind(' ').map_or(0, |space| space + 1);
     let (name, word) = text.split_at(start);
     let is_ours = word.starts_with("OT:")
+        || word.starts_with(LANES)
         || STATES.iter().any(|(known, _)| *known == word)
         || REASONS.iter().any(|(head, _)| word.starts_with(head));
     if is_ours { (name, word) } else { (road_name, "") }
@@ -53,6 +56,10 @@ pub(super) fn split(road_name: &str) -> (&str, &str) {
 fn write(out: &mut String, word: &str) {
     if let Some((_, text)) = STATES.iter().find(|(known, _)| *known == word) {
         out.push_str(text);
+        return;
+    }
+    if let Some(sentence) = word.strip_prefix(LANES) {
+        out.extend(sentence.chars().map(|c| if c == '_' { ' ' } else { c }));
         return;
     }
     for (head, text) in REASONS {

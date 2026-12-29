@@ -1,4 +1,4 @@
-"""lfa2 AutoOvertake status line for the comma 3/3X onroad screen.
+"""lfa2 AutoOvertake and lane guidance status line for the comma 3/3X onroad screen.
 
 The road-name row is hidden without a destination, covered by camera guidance and shortened to fit the route card,
 so the status that carrot_serv appends to szPosRoadName is drawn on its own line as well.
@@ -18,6 +18,8 @@ def overtake_status(road_name: str) -> str:
     return f"자동추월 {last[5:]}"
   if last.startswith("차선모드:"):
     return last[5:]
+  if last.startswith("차로:"):  # lane guidance: a whole sentence, blanks as underscores
+    return last[3:].replace("_", " ")
   if last.startswith("추월불가:"):
     return f"추월 불가: {last[5:]}"
   if last.startswith("추월종료:"):

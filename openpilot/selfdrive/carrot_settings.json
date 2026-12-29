@@ -18,6 +18,7 @@
             "AutoTurnControlSpeedTurn",
             "AutoTurnControlTurnEnd",
             "AutoTurnDistOffset",
+            "LaneGuideMode",
             "AutoOvertake",
             "AutoOvertakeSpeedDiff",
             "AutoOvertakeTime",
@@ -1870,6 +1871,49 @@
       "default": 0,
       "unit": 5,
       "display_unit": "distanceM"
+    },
+    {
+      "group": "조향일반",
+      "name": "LaneGuideMode",
+      "title": "차로 안내 연동",
+      "descr": "0: 사용 안 함\n1: 현재 차로와 권장 차로 표시만\n2: 표시 + ATC 보정 (이미 갈 수 있는 차로면 오른쪽 차선변경 안 함, 2칸 이상이면 일찍 시작)\n3: 표시 + ATC 보정 + 권장 차로로 한 차로씩 자동 이동\n카롯 앱이 차로 정보를 보낼 때만 작동함. 현재 차로를 모르면 기존 ATC대로 동작함.\n2·3은 거울 확인 필요. 25m보다 뒤에서 오는 차는 볼 수 없음.",
+      "related": [
+        "AutoTurnControl",
+        "AutoBlinkerControl",
+        "LaneChangeNeedTorque"
+      ],
+      "egroup": "LATSET",
+      "etitle": "Lane Guidance",
+      "edescr": "0: Off\n1: Only show our lane and the recommended lanes\n2: Show + ATC correction (no right change out of a lane that already leads there, earlier start when two or more lanes away)\n3: Show + ATC correction + automatic changes to the recommended lane, one lane at a time\nWorks only while the Carrot app sends lane data. With our lane unknown, ATC works as before.\nCheck the mirrors with 2 and 3. Cars more than 25 m behind cannot be seen.",
+      "cgroup": "转向设置",
+      "ctitle": "车道引导联动",
+      "cdescr": "0: 关闭\n1: 仅显示当前车道和推荐车道\n2: 显示 + ATC 修正 (所在车道已可通行时不再向右变道，相差两条及以上车道时提前开始)\n3: 显示 + ATC 修正 + 逐条自动变到推荐车道\n仅在 Carrot 应用发送车道信息时生效。无法判断当前车道时按原 ATC 工作。\n使用 2、3 时须看后视镜。看不到 25m 以外的后方来车。",
+      "min": 0,
+      "max": 3,
+      "default": 1,
+      "unit": 1,
+      "control": "select",
+      "options": {
+        "ko": [
+          "사용 안 함",
+          "표시만",
+          "ATC 보정",
+          "자동 이동"
+        ],
+        "en": [
+          "Off",
+          "Show only",
+          "Correct ATC",
+          "Change lanes"
+        ],
+        "zh": [
+          "关闭",
+          "仅显示",
+          "修正 ATC",
+          "自动变道"
+        ]
+      },
+      "risk": "high"
     },
     {
       "group": "조향일반",
