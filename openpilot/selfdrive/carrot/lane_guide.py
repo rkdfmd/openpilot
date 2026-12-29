@@ -315,9 +315,10 @@ def keeps_right_change_away(guide: Guide, ego: EgoLane, highway):
   if not guide.stay or high >= count - 1 or not all(guide.point.arrows[i] & RIGHT_BITS for i in lanes):
     return False
   # In the last lane it is needed for the exit lane that begins beside us, which the app may not count. And if our lane also
-  # goes straight on, its arrow may only stand for that exit lane.
-  only_right = guide.point.turns and not any(guide.point.turns[i] & ~RIGHT_BITS for i in lanes)
-  return ego.right_goes_on() or bool(only_right) and ego.surely_not_last(count, highway)
+  # goes straight on, its arrow may only stand for that exit lane, which we cannot always see from here.
+  if not guide.point.turns or any(guide.point.turns[i] & ~RIGHT_BITS for i in lanes):
+    return False
+  return ego.right_goes_on() or ego.surely_not_last(count, highway)
 
 
 def lanes_text(lanes):

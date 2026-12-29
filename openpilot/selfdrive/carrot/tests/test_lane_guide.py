@@ -163,15 +163,15 @@ def held(target, sides, **kwargs):
 
 
 def test_a_right_change_is_held_only_out_of_a_lane_that_leads_right():
-  both = point(recommended=(2, 3), arrows=(0, 0, RIGHT, RIGHT))
+  both = replace(point(recommended=(2, 3), arrows=(0, 0, RIGHT, RIGHT)), turns=(STRAIGHT, STRAIGHT, RIGHT, RIGHT))
   assert held(both, ((2, 2), (1, 1)))
   assert not held(both, ((3, 3), (0, 0)))                    # the exit lane may still open
   assert held(both, ((2, MANY), (1, 1)))
   assert not held(both, ((2, MANY), (1, 1)), beside_m=300.0) # the lane beside us may be the exit lane, not counted by the app
-  for ours, sure in ((RIGHT, True), (RIGHT | STRAIGHT, False)):
-    fork = replace(both, turns=(STRAIGHT, STRAIGHT, ours, RIGHT))
-    assert held(fork, ((2, 2), (1, 1)), beside_m=300.0) == sure  # counted from the left; a shared arrow may mean the exit beside it
-    assert not held(fork, ((2, MANY), (1, 1)), beside_m=300.0)
+  assert held(both, ((2, 2), (1, 1)), beside_m=300.0)        # counted from the left
+  shared = replace(both, turns=(STRAIGHT, STRAIGHT, STRAIGHT | RIGHT, RIGHT))
+  assert not held(shared, ((2, 2), (1, 1)))                  # its arrow may mean an exit lane that the app does not count
+  assert not held(replace(both, turns=()), ((2, 2), (1, 1)))
   assert not held(both, ((1, 1), (2, 2)))
   assert not held(point(recommended=(2, 3), arrows=(0, 0, STRAIGHT, RIGHT)), ((2, 2), (1, 1)))
   assert held(point(recommended=(0,)), ((1, 1), (2, 2)))
@@ -382,7 +382,7 @@ def test_level_1_only_shows():
 
 def test_level_2_holds_a_needless_right_change_and_nothing_else():
   car = Car(2)
-  serv = car.drive(22.0, "fork right", navi((1400, *RIGHT_FORK[1:])), xTurnInfo=4, xDistToTurn=900)
+  serv = car.drive(22.0, "fork right", navi((1400, [STRAIGHT, RIGHT, RIGHT], (1, 2), ())), xTurnInfo=4, xDistToTurn=900)
   assert serv.atcType == "fork right prepare" and serv.carrotCmd == ""
   assert car.drive(0.9, "fork right", xDistToTurn=300).atcType == "fork right prepare"  # not at once
   assert car.drive(0.2, "fork right", xDistToTurn=300).atcType == "fork right"  # these lanes belong to a later junction
@@ -395,6 +395,7 @@ def test_level_2_holds_a_needless_right_change_and_nothing_else():
   assert car.drive(0.1, "fork right").atcType == "fork right prepare"  # but no second one follows at once
   only_last = Car(2).drive(2.0, "fork right", navi((900, [STRAIGHT, STRAIGHT, RIGHT], (2,), ())), xTurnInfo=4, xDistToTurn=900)
   assert only_last.atcType == "fork right"
+  assert Car(2).drive(22.0, "fork right", navi((1400, *RIGHT_FORK[1:])), xTurnInfo=4, xDistToTurn=900).atcType == "fork right"
 
 
 @pytest.mark.parametrize("level", [1, 2, 3])
