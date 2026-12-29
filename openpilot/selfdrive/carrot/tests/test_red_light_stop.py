@@ -1,0 +1,197 @@
+"""lfa2: a red light noticed sooner, kept through short dropouts and braked for evenly."""
+from collections import defaultdict
+from types import SimpleNamespace as NS
+
+import numpy as np
+import pytest
+
+from openpilot.cereal import car as car_msg, log
+from openpilot.common.realtime import DT_MDL
+from openpilot.selfdrive.carrot import carrot_functions as module
+from openpilot.selfdrive.carrot.carrot_functions import CarrotPlanner, TrafficState, XState
+from openpilot.selfdrive.carrot.red_light_stop import CONFIRM_FRAMES, GAP_FRAMES, SEEN_FRAMES, SETTLE_FRAMES, EvenStop, RedLightWatch
+from openpilot.selfdrive.carrot.traffic_stop import TrafficStopModelLeadMatcher
+
+NO_LEAD = NS(status=False, dRel=0., vLead=0., aLeadK=0.)
+
+
+def car(v_lead=16., a_lead=0., d_rel=30.):
+  return NS(status=True, dRel=d_rel, vLead=v_lead, aLeadK=a_lead)
+
+
+def see(watch, frames=CONFIRM_FRAMES, *, sign=False, v0=16., v_end=2., x=100., side=0., a_ego=0., lead=NO_LEAD, stopping=False):
+  for _ in range(frames):
+    red = watch.update(sign, v0, v_end, x, side, a_ego, lead, stopping)
+  return red
+
+
+def test_a_car_that_drives_on_does_not_hide_the_red_light():
+  watch = RedLightWatch()
+  assert not see(watch, CONFIRM_FRAMES - 1, lead=car())
+  assert see(watch, 1, lead=car())
+  assert watch.lead_goes_on
+
+
+@pytest.mark.parametrize("lead", [car(v_lead=4.), car(a_lead=-1.), car(v_lead=3.5, d_rel=80.)])
+def test_a_car_that_stops_too_keeps_the_lead_control(lead):
+  watch = RedLightWatch()
+  assert not see(watch, 40, lead=lead)
+  assert not watch.lead_goes_on
+
+
+@pytest.mark.parametrize("lead", [car(a_lead=-1.3), car(v_lead=2.9), NO_LEAD])
+def test_lead_control_returns_when_the_car_brakes_or_is_gone(lead):
+  watch = RedLightWatch()
+  see(watch, lead=car())
+  see(watch, 1, lead=lead)
+  assert not watch.lead_goes_on
+
+
+@pytest.mark.parametrize("change", [{'v_end': 9.}, {'x': 140.}, {'side': 6.}, {'v0': 5., 'v_end': 0., 'x': 20.}])
+def test_only_a_plan_to_stop_ahead_counts(change):
+  assert not see(RedLightWatch(), 40, lead=car(), **change)
+
+
+@pytest.mark.parametrize("kph,expected", [(85., True), (90., True), (95., False)])
+def test_red_light_above_82_kph(kph, expected):
+  assert see(RedLightWatch(), v0=kph / 3.6, x=150.) is expected
+
+
+def test_present_braking_that_the_model_continues_is_no_red_light():
+  assert not see(RedLightWatch(), 40, a_ego=-1.4, x=16. ** 2 / 2.8)
+  assert see(RedLightWatch(), a_ego=-1.4, x=16. ** 2 / 4.)
+
+
+def test_own_braking_does_not_end_the_stop():
+  assert see(RedLightWatch(), a_ego=-1.4, x=16. ** 2 / 2.8, stopping=True, lead=car())
+
+
+def test_the_stop_goes_on_at_low_speed_while_the_other_car_is_still_near():
+  assert see(RedLightWatch(), v0=4., v_end=1., x=15., stopping=True, lead=car(d_rel=16.))
+  assert not see(RedLightWatch(), v0=4., v_end=1., x=15., lead=car(d_rel=16.))
+
+
+def test_answer_of_the_original_check_is_kept():
+  assert RedLightWatch().update(True, 10., 8., 30., 0., 0., NO_LEAD) is True
+
+
+def test_hold_bridges_a_short_loss_only():
+  watch = RedLightWatch()
+  assert not any(watch.hold(True, True) for _ in range(SEEN_FRAMES))
+  assert all(watch.hold(True, False) for _ in range(GAP_FRAMES))
+  assert not watch.hold(True, False)       # the light turned green
+  assert not watch.hold(True, True)
+
+
+def test_hold_lasts_until_the_distance_has_settled():
+  watch = RedLightWatch()
+  for _ in range(SEEN_FRAMES):
+    watch.hold(True, True)
+  assert watch.hold(True, False)
+  answers = [watch.hold(True, True) for _ in range(SETTLE_FRAMES + 1)]
+  assert answers[:SETTLE_FRAMES - 1] == [True] * (SETTLE_FRAMES - 1) and not answers[-1]
+
+
+def test_a_lost_stop_is_not_held_later():
+  watch = RedLightWatch()
+  for _ in range(SEEN_FRAMES - 1):
+    watch.hold(True, True)
+  assert not watch.hold(True, False)       # released, so there is no distance left
+  assert not any(watch.hold(True, True) for _ in range(40))
+
+
+@pytest.mark.parametrize("seen,stopping", [(SEEN_FRAMES - 1, True), (40, False)])
+def test_no_hold_without_a_confirmed_stop(seen, stopping):
+  watch = RedLightWatch()
+  for _ in range(seen):
+    watch.hold(True, True)
+  assert not watch.hold(stopping, False)
+
+
+@pytest.mark.parametrize("target", [1., 0., -1., -3.5])
+def test_even_stop_only_adds_braking(target):
+  even = EvenStop()
+  for distance in np.arange(110., 5., -1.):
+    assert even.apply(target, -.2, 14., distance) <= target
+
+
+def test_even_stop_begins_at_once_and_smoothly():
+  even, last, v, x, answers = EvenStop(), 0., 16.7, 115., []
+  while x > 20.:
+    a = even.apply(0., last, v, x)
+    assert a >= last - 2. * DT_MDL - 1e-6
+    x, v, last = x - v * DT_MDL, v + a * DT_MDL, a
+    answers.append(a)
+  assert answers[20] < -.9
+  assert min(answers) > -1.7
+
+
+def test_even_stop_leaves_a_far_stop_and_the_last_meters():
+  assert EvenStop().apply(.3, 0., 10., 120.) == .3
+  assert EvenStop().apply(.3, 0., 8., 14.) == .3
+  assert EvenStop().apply(.3, 0., 8., float('nan')) == .3
+
+
+class Messages(dict):
+  def __init__(self, **messages):
+    super().__init__(**messages)
+    self.seen = self.valid = self.alive = defaultdict(bool)
+    self.logMonoTime = self.recv_time = defaultdict(int)
+
+  def all_checks(self, *_args, **_kwargs):
+    return True
+
+
+@pytest.fixture
+def planner(monkeypatch):
+  values = {'MyDrivingMode': 3, 'TrafficLightDetectMode': 2}
+  monkeypatch.setattr(module, 'Params', lambda: NS(get_int=lambda key: values.get(key, 0), get_float=lambda key: 100., get_bool=lambda key: False))
+  monkeypatch.setattr(module, 'get_carrot_man', lambda sm: None)
+  carrot = CarrotPlanner()
+  carrot._traffic_stop_model_lead_matcher = TrafficStopModelLeadMatcher()
+
+  def step(lead=NO_LEAD, red=True, v_ego=16.7, distance=100.):
+    end = (2., distance) if red else (16.7, 167.)
+    times = np.linspace(0., 1., 33)
+    cs = car_msg.CarState.new_message(vEgo=v_ego, vEgoCluster=v_ego, vCluRatio=1.)
+    model = log.ModelDataV2.new_message()
+    model.position.x = [float(t * end[1]) for t in times]
+    model.position.y = [0.] * 33
+    model.velocity.x = [float(v_ego + t * (end[0] - v_ego)) for t in times]
+    model.meta.desireState = [1.] + [0.] * 7
+    radar = log.RadarState.new_message()
+    if lead.status:
+      radar.leadOne = {'status': True, 'radar': True, 'radarTrackId': 1, 'dRel': lead.dRel, 'vLead': lead.vLead, 'aLeadK': lead.aLeadK}
+    carrot.update(Messages(carState=cs, modelV2=model, radarState=radar, selfdriveState=log.SelfdriveState.new_message(),
+                           carControl=car_msg.CarControl.new_message()), 60., 'acc')
+    return carrot
+  return step
+
+
+def test_planner_stops_behind_a_car_that_drives_through(planner):
+  for _ in range(20):
+    carrot = planner(car())
+  assert carrot.xState == XState.e2eStop and carrot.stop_dist < 110.
+
+
+def test_planner_follows_a_car_that_brakes_for_the_same_light(planner):
+  for _ in range(20):
+    carrot = planner(car())
+  assert carrot.xState == XState.e2eStop
+  carrot = planner(car(v_lead=12., a_lead=-1.5))
+  assert carrot.xState == XState.lead and carrot.stop_dist >= 1000.
+
+
+def test_planner_keeps_braking_through_a_dropout_and_leaves_on_green(planner):
+  for _ in range(20):
+    carrot = planner()
+  distance = carrot.stop_dist
+  for _ in range(6):
+    carrot = planner(red=False)
+    assert carrot.xState == XState.e2eStop and carrot.stop_dist < distance + 1.
+  for _ in range(10):
+    carrot = planner()
+    assert carrot.stop_dist < distance + 1.
+  for _ in range(20):
+    carrot = planner(red=False)
+  assert carrot.xState == XState.e2eCruise and carrot.trafficState == TrafficState.green

@@ -33,6 +33,7 @@ from openpilot.common.swaglog import cloudlog
 from openpilot.common.params import Params
 from openpilot.common.stopping_params import get_stopping_speed
 from openpilot.selfdrive.carrot.carrot_man_input import get_carrot_man
+from openpilot.selfdrive.carrot.red_light_stop import EvenStop  # lfa2
 from openpilot.selfdrive.carrot.signal_stop_prepare import PrepareAccel
 from openpilot.selfdrive.carrot.signal_model_course import CourseSession
 from openpilot.selfdrive.controls.lib.cruise_coasting import CruiseCoastingPlan, coasting_percent, no_coasting_lead
@@ -77,6 +78,7 @@ class LongitudinalPlanner:
     self.output_j_target_now = 0.0
     self.output_should_stop = False
     self._signal_prepare_accel = PrepareAccel()
+    self._even_stop = EvenStop()  # lfa2
     self._signal_prepare_time = None
     self._signal_prepare_previous = None
     self.lead_margin = LeadMargin()
@@ -473,10 +475,27 @@ class LongitudinalPlanner:
 
     self.update_coasting(sm, carrot, v_cruise_kph, v_cruise, reset_state,
                          force_slow_decel, coasting_turn_blocked, cutin_predecel_limit)
+    self.apply_even_stop(sm, carrot, reset_state)  # lfa2
     self.apply_signal_stop_prepare(sm, carrot, reset_state)
     self.apply_signal_start_guard(carrot, v_ego)
     if getattr(self, 'tesla_traffic_decision', None) is not None:
       self.apply_tesla_traffic_stop()
+
+  def apply_even_stop(self, sm, carrot, reset_state):  # lfa2
+    cs, even = sm['carState'], getattr(self, '_even_stop', None)
+    if even is None:
+      return
+    if (str(getattr(carrot, 'xState', '')) != 'e2eStop' or carrot.user_stop_distance >= 0 or reset_state or self.mpc.mode != 'acc' or self.fcw
+        or self.output_should_stop or cs.gasPressed or cs.brakePressed or not 0. < carrot.stop_dist < 300.):
+      even.reset()
+      return
+    before = self.output_a_target
+    # The filtered distance still contains the plan to go on after the light was lost for a moment.
+    distance = carrot.stop_dist / max(carrot.trafficStopAdjustRatio, .5) if carrot.red_light.holding else carrot._stop_x_rl
+    self.output_a_target = even.apply(before, cs.aEgo, cs.vEgo, distance)
+    if self.output_a_target < before:
+      self.output_v_target_now = min(self.output_v_target_now, max(0., cs.vEgo + self.output_a_target * self.dt))
+      self.a_desired = min(self.a_desired, self.output_a_target)
 
   def apply_signal_stop_prepare(self, sm, carrot, reset_state, now=None):
     from openpilot.selfdrive.carrot.signal_stop_prepare import prepare_lead_blocked

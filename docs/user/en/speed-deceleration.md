@@ -386,6 +386,15 @@ This uses the model's predicted path end and future speed changes, together with
 
 Detection is disabled or limited in high-speed driving mode (`MyDrivingMode=4`), above roughly 20 degrees of steering angle, when the model lacks stop-path confidence, during selected strong-deceleration conditions, or when a lead is ahead of the stop target.
 
+A red light is answered early as follows. There is no separate setting; this applies with `TrafficLightDetectMode` 1 or 2.
+
+- If the vehicle ahead drives on through the light, a stop that the model plans for at least 0.3 seconds begins anyway. If that vehicle slows down, control returns to following it.
+- From 82 to 92 km/h it stops only if the model plans to lose more than half of the speed. There is no detection above 92 km/h.
+- Once detected, it slows at once and evenly by the amount needed to reach the stop line. It never weakens the existing braking.
+- If detection drops out for up to 0.5 seconds while slowing, the stop is kept. After the light turns green it can take about 0.5 seconds longer to accelerate again.
+
+This does not extend the distance at which the model recognizes a red light. If it first recognizes one close by, the vehicle can still brake hard or pass the stop line, so brake yourself.
+
 **Signal assistance and camera support** — On comma 3 and 3X devices with a 1928×1208 road camera, Signal Assistance modes 1 and 2 display signal colors only. This video analysis cannot request a red-light hold or deceleration. The existing traffic light detection setting remains separate.
 
 <a id="model-v-signal-decel"></a>
