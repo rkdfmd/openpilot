@@ -22,7 +22,6 @@ from openpilot.selfdrive.controls.lib.desire_lib.constants import (
 )
 from openpilot.selfdrive.controls.lib.desire_lib.side_state import SideState
 from openpilot.selfdrive.controls.lib.desire_lib.atc_gap import target_front_clear
-from openpilot.selfdrive.controls.lib.desire_lib.exit_window import ExitWindow
 from openpilot.selfdrive.controls.lib.desire_lib.maneuver_classifier import classify_maneuver_type
 from openpilot.selfdrive.controls.lib.desire_lib.auto_overtake import AutoOvertakeDesireMixin  # lfa2
 from openpilot.selfdrive.controls.lib.desire_lib.lever import LEVER_REQUEST_WAIT_S, LaneCrossing, LeverForcedTurn, LeverRequestWait, lever_maneuver
@@ -58,6 +57,7 @@ class DesireHelper(AutoOvertakeDesireMixin):
     self.model_desire_indicator_enabled = False
     self.model_path_indicator_enabled = False
     self.indicator_journal_time = 0.
+    self.journal = self.hold = self.indicator_config = None
     self.bluetooth_commands = CommandReader('lane')
     self.assistant_lane = AssistantLane(fingerprint=fingerprint, native_signal=native_voice_signal)
     # Only a car whose carcontroller may kick the lamp (CanfdBlinkerKick: HyundaiSafetyFlags.CANFD_BLINKER_KICK, set by
@@ -105,12 +105,6 @@ class DesireHelper(AutoOvertakeDesireMixin):
     self.next_lane_change = False
     self.atc_dashed_count = 0
     self.atc_dashed_time = 0.0
-    self.exit_window = ExitWindow()
-    try:
-      from openpilot.common.big_model_catalog import lab_active
-      self.shadow_exit = lab_active()
-    except Exception:
-      self.shadow_exit = False
     self.atc_repeat_crossed = False
 
     # turn-signal lever presses (carState.*BlinkerStalkCount): an explicit request for the next lane change
@@ -162,20 +156,40 @@ class DesireHelper(AutoOvertakeDesireMixin):
   # ─────────────────────────────────────────────
   # params/model
   # ─────────────────────────────────────────────
-  def _update_params_periodic(self):
+  def bind_io(self, io):
+    self.assistant_lane.bind_io(io)
+    self.bluetooth_commands.bind_io(io)
+    if self.boundary_indicator_supported:
+      self.journal = io.watch(lambda: read_json(RUNTIME / 'boundary-indicator.json', {}))
+      self.hold = io.watch(lambda: read_json(HOLD_PATH, {}) if self.model_indicator.active else {})
+      self.indicator_config = io.watch(self._load_indicator_settings, .04)
+
+  def read_indicator_settings(self):
+    if self.indicator_config is not None:
+      return self.indicator_config.get(.2, (0, False, False, False, False, False))
+    return self._load_indicator_settings()
+
+  def _load_indicator_settings(self):
+    # Configuration only. Journal, lamp ownership and live commands are evaluated in update().
+    mode = self.params.get_int("AutoBlinkerControl")
+    kick = self.params.get_bool("CanfdBlinkerKick")
+    supported = self.kick_supported if kick else self.external_indicator_supported
+    lamp_mode = supported and mode in (1, 2) and not self.params.get_bool("CanfdBlinkerControl")
+    return (mode, kick, lamp_mode and self.params.get_bool("ManualLaneChangeIndicator"),
+            lamp_mode and self.params.get_bool("ManualTurnIndicator"),
+            lamp_mode and self.params.get_bool("ModelDesireIndicator"),
+            lamp_mode and self.params.get_bool("ModelPathIndicator"))
+
+  def _update_params_periodic(self, indicator_settings=None):
     if self.kick_supported or self.boundary_indicator_supported and (self.frame == 1 or self.frame % 20 == 0):
-      mode = self.params.get_int("AutoBlinkerControl")
-      kick = self.params.get_bool("CanfdBlinkerKick")
+      (mode, kick, self.boundary_indicator_enabled, self.manual_turn_indicator_enabled,
+       self.model_desire_indicator_enabled, self.model_path_indicator_enabled) = (
+        self.read_indicator_settings() if indicator_settings is None else indicator_settings)
       self.manual_indicator_minimum = 2. if self.kick_supported and kick else 0.
-      supported = self.kick_supported if kick else self.external_indicator_supported
-      lamp_mode = supported and mode in (1, 2) and not self.params.get_bool("CanfdBlinkerControl")
-      self.boundary_indicator_enabled = lamp_mode and self.params.get_bool("ManualLaneChangeIndicator")
-      self.manual_turn_indicator_enabled = lamp_mode and self.params.get_bool("ManualTurnIndicator")
-      self.model_desire_indicator_enabled = lamp_mode and self.params.get_bool("ModelDesireIndicator")
-      self.model_path_indicator_enabled = lamp_mode and self.params.get_bool("ModelPathIndicator")
       # Low-speed TBT source waits for this ownership acknowledgement BEFORE
       # sending a lamp-only command. Also restores masks after process restart.
-      journal = read_json(RUNTIME/'boundary-indicator.json', {})
+      journal = self.journal.get(.1, {}) if self.journal is not None else read_json(RUNTIME/'boundary-indicator.json', {})
+      journal = journal if isinstance(journal, dict) else {}
       stamp, direction = journal.get('time'), journal.get('mask', journal.get('direction'))
       now = time.monotonic()
       self.tbt_lane_signal = bool(self.kick_supported and kick and mode == 2 and lane_request(journal, now))
@@ -516,10 +530,12 @@ class DesireHelper(AutoOvertakeDesireMixin):
   # ─────────────────────────────────────────────
   def update(self, carstate, modeldata, lateral_active, lane_change_prob, carrotMan, radarState, *,
              indicator_valid=False, indicator_curvature=None, assistant_valid=False, turn_hold_allowed=False, turn_pose=None,
-             indicator_yaw_rate=None, atc_valid=False):
+             indicator_yaw_rate=None, atc_valid=False, indicator_settings=None, post_timing=None):
     self.frame += 1
     self._overtake_inputs(atc_valid, carstate, radarState)  # lfa2 AutoOvertake
-    self._update_params_periodic()
+    self._update_params_periodic(indicator_settings)
+    if post_timing is not None:
+      post_timing.mark("indicator_inputs")
     if self.boundary_indicator_supported:
       indicator_now = time.monotonic()
       # Reset parking maneuver evidence while CANCEL is latched. Keep updating
@@ -533,12 +549,15 @@ class DesireHelper(AutoOvertakeDesireMixin):
         busy=lamp_busy)
       if self.model_indicator.active and self.model_indicator.active.source == 'manual' and not self.boundary_indicator_enabled:
         self.model_indicator.active = None
+      feedback = None
+      if self.model_indicator.active:
+        feedback = self.hold.get(.1, {}) if self.hold is not None else read_json(HOLD_PATH, {})
       self.model_indicator.update(indicator_now, carstate, modeldata,
         valid=indicator_valid, lateral_active=lateral_active,
         desire_enabled=self.model_desire_indicator_enabled, path_enabled=self.model_path_indicator_enabled,
         busy=lamp_busy,
         isolation=self.boundary_indicator, manual_edge=self.boundary_indicator.request_direction, command_curvature=indicator_curvature,
-        feedback=read_json(HOLD_PATH, {}) if self.model_indicator.active else None,
+        feedback=feedback,
         manual_turn_enabled=self.manual_turn_indicator_enabled, yaw_rate=indicator_yaw_rate,
         manual_minimum=self.manual_indicator_minimum)
 
@@ -740,27 +759,6 @@ class DesireHelper(AutoOvertakeDesireMixin):
     else:
       self.auto_lane_change_enable = False
       self.next_lane_change = False
-
-    # PC candidate only. Write its reason to the model log, never into the steering FSM.
-    if getattr(self, "shadow_exit", False) and not trailer_maneuver_blocked and self.atc_type in ("fork right prepare", "fork right"):
-      rs = self.right
-      front_ok = target_front_clear(radarState)
-      rear_ok = (getattr(carstate, 'tbtRearInputsAvailable', False) and not any((
-        getattr(carstate, 'tbtRightRearBlocked', True), getattr(carstate, 'rightBlindspot', True),
-        getattr(carstate, 'rightBlindspotOem', True), rs.bsd_hold_counter, rs.side_object_detected)))
-      reason = self.exit_window.observe(atc_now, getattr(carrotMan, 'xDistToTurn', 0) or 0, v_ego,
-        preparing=self.atc_type == 'fork right prepare', active=right_atc_lane_change,
-        valid=atc_valid and lateral_active and carstate.canValid and not trailer_maneuver_blocked
-              and line_stamp > 0 and 0 <= atc_now - line_stamp < .35,
-        driver=driver_enabled or carstate.steeringPressed, earlier=earlier_exit,
-        last_lane=self._is_last_lane(rs), opening=rs.edge_available and (rs.lane_available_trigger or rs.lane_appeared),
-        raw=rs.lane_line_info_raw, front=front_ok, rear=rear_ok, clear=atc_inputs_clear,
-        available=rs.lane_change_available and rs.lane_change_available_geom)
-      self.desireLog += (f" EX={reason} raw={rs.lane_line_info_raw} d={self.atc_dashed_count}"
-                         f" arm={int(self.exit_window.armed >= 0)} open={int(auto_lane_change_trigger)}"
-                         f" front={int(front_ok)} rear={int(rear_ok)} side={int(rs.side_object_detected)}")
-    else:
-      self.exit_window.reset()
 
     # The fork cue may already say "canceled" when modeld samples the
     # driver's countersteer. The live blinker side is then gone. Use the

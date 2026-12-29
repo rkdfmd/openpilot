@@ -13,6 +13,7 @@ DANGER = (240, 56, 78)
 ENGAGED = (240, 130, 62)
 DIM = (154, 148, 138)
 MUTED = (170, 182, 198)
+LINK_OFF = (126, 123, 118)
 INK = (6, 10, 14)
 FONT_DIR = Path(__file__).parent / "assets/fonts"
 
@@ -130,18 +131,19 @@ def renderer_for(base, *, live=False):
             value = round(cr.display_speed(cr.clamp(speed, 0., cr.MAX_SPEED_KPH), self.is_metric))
             cruise = self._cruise_set_visible(state)
             override_visible = cruise and state.cruise_override_kph is not None
-            drive_color = WHITE if state.driver_override else ENGAGED if state.cruise_display_state == "engaged" else DIM
-            draw(self._cruise_set_speed_text(state), 17, 199, 77, drive_color if cruise else DIM,
+            engaged = state.cruise_display_state == "engaged"
+            set_color = WHITE if state.driver_override else GREEN if engaged else DIM
+            draw(self._cruise_set_speed_text(state), 17, 219, 77, set_color if cruise else DIM,
                  heavy=True, room=116 if override_visible else 196)
             if override_visible:
                 target = round(cr.display_speed(state.cruise_override_kph, self.is_metric))
                 reason = state.cruise_override_label or ""
                 tint = GOLD if state.cruise_override_color_mode in (0, 2) else (230, 226, 218)
-                draw(target, 181, 205, 50, tint, heavy=True, align=.5, room=81)
+                draw(target, 181, 225, 50, tint, heavy=True, align=.5, room=81)
                 if reason.isascii():
-                    draw(reason, 181, 241, 25, tint, align=.5, room=98)
+                    draw(reason, 181, 185, 25, tint, align=.5, room=98)
                 else:
-                    self._draw_text_with_stroke(self._ellipsize_text(reason, 23, 98), 181, 241, 23, tint, INK, 2, anchor="center")
+                    self._draw_text_with_stroke(self._ellipsize_text(reason, 23, 98), 181, 185, 23, tint, INK, 2, anchor="center")
             right, baseline = draw(value, 110, 328, 202, align=.5, heavy=True, room=211)
             draw(cr.speed_unit(self.is_metric), right + 6, baseline - 10, 25)
             draw(state.gear_text, 34, 435, 46, heavy=True)
@@ -156,8 +158,9 @@ def renderer_for(base, *, live=False):
             else:
                 self._draw_text_with_stroke(self._ellipsize_text(mode, 30, 163),81,435,30,state.carrot_cruise_color or WHITE,INK,2)
             if state.cruise_gap:
+                gap_color = WHITE if state.driver_override else ENGAGED if engaged else DIM
                 for i in range(4):
-                    self._rounded_rect(266 + i * 29, 428, 24, 14, 5, drive_color if i < state.cruise_gap else (82, 85, 87))
+                    self._rounded_rect(266 + i * 29, 428, 24, 14, 5, gap_color if i < state.cruise_gap else (82, 85, 87))
             if state.speed_limit_kph is not None:
                 limit = str(round(cr.display_speed(state.speed_limit_kph, self.is_metric)))
                 for r, color in ((47, WHITE), (44, (199, 39, 36)), (34, WHITE)):
@@ -194,27 +197,38 @@ def renderer_for(base, *, live=False):
                 date = (time.strftime("%m-%d") + "(" + "월화수목금토일"[time.localtime().tm_wday] + ")"
                         if self.language == cr.CLUSTER_LANGUAGE_KO else time.strftime("%m-%d %a"))
                 self._type(date, 123, 100, 32)
+            self._draw_links(state)
+            if state.cpu_temp_c is not None:
+                self._type(f"CPU {state.cpu_temp_c:.0f}°", 299, 84, 26, room=104)
             if hasattr(self, "host_health"):
                 from hud_health import NORMAL, temperature_label
                 temp, color = temperature_label(self.host_health)
                 if color == NORMAL:
                     color = GREEN
-                rl.draw_circle(320, 91, 6, rl_color(color))
-                self._type("jetSON  " + temp, 336, 91, 29, color)
+                rl.draw_circle(410, 81, 5, rl_color(color))
+                self._type("jetSON " + temp, 423, 84, 26, color, room=168)
                 self.host_badge_drawn = True
             elif state.egpu_active or state.external_compute_label:
-                self._type("eGPU" if state.egpu_active else state.external_compute_label, 310, 91, 30, GREEN)
-            cpu = state.cpu_temp_c
-            if cpu is not None:
-                self._type(f"CPU {cpu:.0f}°", 312, 51, 29)
-            nav = cr.navigation_status_presentation(state.vehicle_navi_available,
-                    state.external_nav_active or bool(state.navi_dashboard and state.navi_dashboard.connected))
-            if nav:
-                self._type(nav[0], 447, 51, 28, room=145)
+                self._type("eGPU" if state.egpu_active else state.external_compute_label, 415, 84, 26, GREEN)
             if not (state.alert and state.alert.size):
                 self._draw_eyes(self._eye_sample())
-            if not state.network_connected:
-                self._type("Wi-Fi ?", 729, 51, 26, GOLD)
+
+        def _draw_links(self, state):
+            nav = cr.navigation_status_presentation(state.vehicle_navi_available,
+                    state.external_nav_active or bool(state.navi_dashboard and state.navi_dashboard.connected))
+            # Keep the four C3 indicators in fixed slots, even when inactive.
+            for x, text, active in (
+                (326, "GPS", state.gps_fix),
+                (414, nav[0] if nav else "NAVI", bool(nav)),
+                (522, "ROUTE", state.external_route_active),
+                (623, "APM" if state.active_carrot == 1 else "APN", state.active_carrot > 0),
+            ):
+                self._type(text, x, 41, 31, WHITE if active else LINK_OFF, align=.5)
+            kind = state.network_type
+            self._type(kind, 733, 39, 29, GOLD if kind in ("OFF", "?") else WHITE, align=.5)
+            if kind in ("Wi-Fi", "2G", "3G", "4G", "5G"):
+                for i in range(5):
+                    rl.draw_circle(701 + 16 * i, 67, 5, rl_color(WHITE if i < state.network_strength else LINK_OFF))
 
         _eye_source = None
 
