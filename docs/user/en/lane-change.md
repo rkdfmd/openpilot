@@ -241,6 +241,8 @@ ATC has no extra one-second wait after detecting a solid line. When a new lane o
 
 Right ATC applies the same setting to a new lane that opens after a lane change. It must confirm the previous crossing and completion, detect the rightmost lane again, and recheck traffic and blind spots as the new lane opens. An opening that remains visible from the previous maneuver does not count as a new one.
 
+Where the line on the right is not dashed and the road ends less than 4 m beyond it, the space may be a hard shoulder. Right ATC then starts automatically only while a line beyond it is seen and the space has become wider than that shoulder. A nudge of the steering wheel to the right still starts the change at once, so do not nudge toward a shoulder.
+
 The camera or vehicle can misclassify markings, and value `2` does not make crossing a solid line safe or legal. The driver must verify road markings and applicable traffic rules.
 
 ### Turn-signal lever (Hyundai CAN-FD)

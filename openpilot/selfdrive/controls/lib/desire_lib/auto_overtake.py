@@ -22,6 +22,13 @@ OVERTAKE_ARGS = ("LEFT", "RIGHT", "RIGHT_NOW")  # RIGHT_NOW: oncoming traffic, r
 SIGNAL_FLASHES = 3      # complete lamp flashes seen on the car before an AutoOvertake change moves
 SIGNAL_OFF_FLASHES = 5  # the indicator is released after this many, also when the change is still running
 MIN_LIT_FRAMES = 2      # shorter lamp glitches are not flashes
+SHOULDER_MAX_M = 4.0    # a wider space beside us is more than a hard shoulder
+SHOULDER_GROWTH_M = 0.8
+SHOULDER_TAU_S = 2.0
+
+
+def _dashed(side):
+  return side.lane_line_info_raw != 0 and side.lane_line_info_mod in (0, 5)  # 0 is an unknown line
 
 
 class AutoOvertakeDesireMixin:
@@ -33,11 +40,13 @@ class AutoOvertakeDesireMixin:
   overtake_armed = False        # carrot_lane_change_count was armed by an AutoOvertake request
   beside = None                 # (left, right) HiddenCar
   nudge = 0.0                   # the driver steers: positive to the left
+  shoulder_m = None             # from our right line to the edge of the road while there is no lane
 
   def _overtake_inputs(self, atc_valid, carstate, radarState):
     """Every frame, before the lane change logic."""
     self.carrot_fresh = bool(atc_valid)
     self.nudge = getattr(carstate, "steeringTorque", 0.0) if getattr(carstate, "steeringPressed", False) else 0.0
+    self._watch_shoulder(self.right)
     if self.beside is None:
       self.beside = (HiddenCar(), HiddenCar())
     try:
@@ -59,9 +68,29 @@ class AutoOvertakeDesireMixin:
   def _right_atc_ready(self, side, opening, inputs_clear, dashed_ready):
     # Losing a marking (11 -> 0) can look like a dashed edge. Require an actual opening.
     # Tesla has its own signal handshake and no Hyundai TBT rear-input feed.
-    if side.lane_line_info_raw == 0:
-      return opening and (self.tesla_auto_signals or inputs_clear)
-    return dashed_ready if side.lane_line_info_mod in (0, 5) else inputs_clear
+    if _dashed(side):
+      return dashed_ready
+    if not self.tesla_auto_signals and side.dist_to_edge < SHOULDER_MAX_M and not self._lane_beyond(side):
+      return False
+    return opening and (self.tesla_auto_signals or inputs_clear) if side.lane_line_info_raw == 0 else inputs_clear
+
+  def _watch_shoulder(self, side):
+    """How wide the road is beside our line while there is no lane."""
+    edge = side.dist_to_edge
+    if (self.lane_change_state in (LaneChangeState.laneChangeStarting, LaneChangeState.laneChangeFinishing) or
+        edge >= SHOULDER_MAX_M or _dashed(side)):
+      self.shoulder_m = None  # there may be a lane
+    elif side.lane_exist_count.counter <= 0:
+      self.shoulder_m = edge if self.shoulder_m is None else self.shoulder_m + (edge - self.shoulder_m) * DT_MDL / SHOULDER_TAU_S
+
+  def _lane_beyond(self, side):
+    """A lane, not the hard shoulder, which is wide enough for the 2.5 m of SideState. SideState also still remembers the lane
+    that we have just left as "appeared", so its line has to be there now, and it must not be the edge of that shoulder."""
+    line = side.lane_exist_count
+    if line.counter <= 0 or line.false_count:  # the counter stays up for a moment after the line is gone and its position has jumped
+      return False
+    return (self.shoulder_m is None or side.dist_to_edge > self.shoulder_m + SHOULDER_GROWTH_M or
+            side.dist_to_edge - side.lane_width_queue[-1] > SHOULDER_GROWTH_M)  # not the average, which lags behind
 
   def _route_blocked(self):
     """A route-guided change waits while a car may be right beside us. The driver's nudge at the wheel starts it anyway,

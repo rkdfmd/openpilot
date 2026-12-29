@@ -547,6 +547,68 @@ def test_driver_indicator_and_remote_requests_keep_their_own_rules(drive):
   assert drive.h._overtake_signalled(True, drive.nav) and not drive.h._overtake_signalled(False, drive.nav)
 
 
+def _shoulder(drive, width, line=11, outer=0.6):  # lfa2: the last lane, with a hard shoulder beside it
+  drive.cs.rightLaneLine = line
+  drive.md.laneLineProbs[3] = 0.2
+  drive.md.laneLines[3].y = [1.8 + outer] * 33
+  drive.md.roadEdges[1].y = [1.8 + width] * 33
+
+
+def _flicker(drive):
+  """The line reads as yellow for a moment, which arms the opening of a new lane."""
+  line, drive.cs.rightLaneLine = drive.cs.rightLaneLine, 21
+  drive.step(2)
+  drive.cs.rightLaneLine = line
+
+
+@pytest.mark.parametrize('width', [2.6, 3.0, 3.4, 3.8])
+@pytest.mark.parametrize('line', [11, 0])
+def test_a_hard_shoulder_is_no_new_lane(drive, width, line):
+  drive.cs.rightLaneLine = 10
+  assert drive.step(10) == LCS.laneChangeStarting
+  _finish_right_atc(drive)
+  _shoulder(drive, width, line)
+  assert drive.step(20) == LCS.preLaneChange
+  for _ in range(5):
+    _flicker(drive)
+    assert drive.step(40) == LCS.preLaneChange
+  assert drive.h.auto_lane_change_enable and drive.h.right.lane_appeared  # the old rule was satisfied
+
+
+@pytest.mark.parametrize('line', [11, 0])
+def test_the_edge_of_a_hard_shoulder_taken_for_a_line_is_no_new_lane(drive, line):
+  _shoulder(drive, 3.2)
+  drive.step(60)
+  _flicker(drive)
+  _shoulder(drive, 3.2, line, outer=3.1)
+  drive.md.laneLineProbs[3] = 0.8
+  assert drive.step(60) == LCS.preLaneChange
+  _shoulder(drive, 3.2, line)  # and gone again
+  assert drive.step(60) == LCS.preLaneChange
+
+
+@pytest.mark.parametrize('width, edge, outer', [
+  (3.0, 6.6, 3.5),   # an exit lane beside a wide shoulder
+  (3.0, 3.9, 2.0),   # one that takes its place: the taper ...
+  (3.0, 3.95, 3.5),  # ... and its full width
+  (0.4, 3.9, 3.5),   # a narrow shoulder
+])
+def test_an_exit_lane_beside_a_hard_shoulder_still_starts(drive, width, edge, outer):
+  _shoulder(drive, width)
+  drive.step(60)
+  _flicker(drive)
+  _shoulder(drive, edge, outer=outer)
+  drive.md.laneLineProbs[3] = 0.9
+  assert drive.step(15) == LCS.laneChangeStarting
+
+
+def test_the_driver_may_still_ask_for_a_change_onto_the_shoulder_side(drive):
+  _shoulder(drive, 3.2)
+  drive.step(60)
+  drive.cs.steeringPressed, drive.cs.steeringTorque = True, -100.0
+  assert drive.step(5) == LCS.laneChangeStarting
+
+
 def test_loss_of_line_type_is_not_a_dashed_edge(drive):
   # The adjacent lane already existed. Losing a solid marking is not an opening.
   drive.cs.rightLaneLine = 11
