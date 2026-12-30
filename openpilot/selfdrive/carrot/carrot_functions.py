@@ -505,6 +505,7 @@ class CarrotPlanner:
     if suspended != self.signal_detection_suspended:
       self.vFilter = MyMovingAverage(10)
       self.stopSignCount = self.startSignCount = 0
+      self.red_light.reset()  # lfa2: prior road observations cannot confirm a new stop
     self.signal_detection_suspended = suspended
     if suspended and sm['carState'].softHoldActive == 0 and self.user_stop_distance < 0:
       if self.xState in (XState.e2eStop, XState.e2eStopped, XState.e2ePrepare, XState.e2eStopPrepare):
@@ -584,6 +585,15 @@ class CarrotPlanner:
     self.fakeCruiseDistance = 0.0
     lead_detected = radarstate.leadOne.status # & radarstate.leadOne.radar
 
+    # lfa2: compute any extension from this frame before filtering the stop position.
+    trafficState_last = self.trafficState
+    if suspended:
+      self.trafficState = TrafficState.off
+      self.stopSignCount = self.startSignCount = 0
+    else:
+      self.check_model_stopping(v_cruise, v, v_ego, a_ego, x[-1], y, radarstate.leadOne.dRel if lead_detected else 1000,
+                                radarstate.leadOne)
+
     self.xStop = self.update_stop_dist(x[31] + self.red_light.beyond)  # lfa2: the stop can be beyond the plan
     stop_model_x_raw = self.xStop
     if self._stop_x_rl is None:
@@ -602,15 +612,6 @@ class CarrotPlanner:
     lead_in_stop_range = (lead_detected and np.isfinite(radarstate.leadOne.dRel)
                           and radarstate.leadOne.dRel > 0 and np.isfinite(stop_model_x_raw)
                           and (radarstate.leadOne.dRel - stop_model_x_raw) < 2.0)
-
-    trafficState_last = self.trafficState
-    #self.check_model_stopping(v, v_ego, self.xStop, y)
-    if suspended:
-      self.trafficState = TrafficState.off
-      self.stopSignCount = self.startSignCount = 0
-    else:
-      self.check_model_stopping(v_cruise, v, v_ego, a_ego, x[-1], y, radarstate.leadOne.dRel if lead_detected else 1000,
-                                radarstate.leadOne)
 
     if self.myDrivingMode == DrivingMode.High or self.trafficLightDetectMode == 0:
       self.trafficState = TrafficState.off
@@ -752,7 +753,8 @@ class CarrotPlanner:
             # A green/off frame carries the model's go plan (~140 m) into xStopFilter and _stop_x_rl for ~1 s. Track
             # only frames that plan a stop, so the target dead-reckons through them and still converges on the line.
             if self.actual_stop_distance > 10.0 and v[-1] < max(3.0, v[0] * 0.7):
-              hold_x = (x[31] + self.red_light.beyond) * self.red_light.distance_ratio(x[31], self.trafficStopAdjustRatio)  # lfa2
+              raw_x = x[31] + self.red_light.beyond  # lfa2
+              hold_x = raw_x * self.red_light.distance_ratio(raw_x, self.trafficStopAdjustRatio)
               if self.red_light.resumed:  # lfa2: the distance still contains the plan to go on
                 self.actual_stop_distance = min(self.actual_stop_distance, hold_x)
               self.actual_stop_distance += 0.1 * (hold_x - self.actual_stop_distance)

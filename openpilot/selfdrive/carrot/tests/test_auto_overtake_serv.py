@@ -501,3 +501,17 @@ def test_right_first_is_read_for_both_navigation_sources():
   serv.read_auto_overtake_params()
   assert {"AutoOvertakeRightFirst", "VehicleNaviAtcOvertakeRightFirst"} <= set(names)
   assert serv.auto_overtake_settings[-1] is serv.auto_overtake_settings_vnavi[-1] is True
+
+
+def test_app_update_preserves_local_lane_and_boost_commands():
+  serv = Serv()
+  serv.carrotIndex = 55
+  serv._overtake_write("OVERTAKE", "ABORT")
+  previous = serv.carrotCmdIndex, serv.carrotCmd, serv.carrotArg
+  for cmd, arg in (("OVERTAKE", "LEFT"), ("BOOST", "10"), (None, ""), ("SPEED", {})):
+    serv._receive_app_command({"carrotCmd": cmd, "carrotArg": arg})
+    assert (serv.carrotCmdIndex, serv.carrotCmd, serv.carrotArg) == previous
+  serv._receive_app_command({"carrotCmd": "DISPLAY", "carrotArg": "MAP"})
+  assert (serv.carrotCmdIndex, serv.carrotCmd, serv.carrotArg) == (55, "DISPLAY", "MAP")
+  serv._overtake_write("BOOST", "5")
+  assert (serv.carrotCmd, serv.carrotArg) == ("BOOST", "5")

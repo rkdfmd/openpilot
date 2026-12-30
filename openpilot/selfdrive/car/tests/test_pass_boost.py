@@ -243,3 +243,17 @@ def test_the_app_speed_command_is_unchanged(drive):
   assert drive.set_kph == 80
   drive.command("BOOST", 0)
   assert drive.set_kph == 80
+
+
+@pytest.mark.parametrize('arg', ['21', '99', '²', '２', '1' * 5000])
+def test_only_configured_boost_range_is_accepted(drive, arg):
+  drive.command('BOOST', arg)
+  assert drive.set_kph == OWN
+
+
+@pytest.mark.parametrize('speed', [1, 5, 10, 20])
+def test_supported_boost_values_restore(drive, speed):
+  drive.command('BOOST', speed)
+  assert drive.set_kph == OWN + speed
+  drive.command('BOOST', 0)
+  assert drive.set_kph == OWN

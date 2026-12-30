@@ -62,6 +62,17 @@ class AutoOvertakeServMixin(LaneGuideServMixin):
     self.auto_overtake_settings = getattr(self, "auto_overtake_settings", OVERTAKE_DISABLED)
     self.auto_overtake_settings_vnavi = getattr(self, "auto_overtake_settings_vnavi", OVERTAKE_DISABLED)
 
+  def _receive_app_command(self, message):
+    """Keep the internal lane and speed requests under the local planners' control."""
+    cmd = message.get("carrotCmd")
+    if not isinstance(cmd, str) or cmd in ("BOOST", "OVERTAKE"):
+      return
+    arg = message.get("carrotArg", "")
+    if not isinstance(arg, (str, int, float)):
+      return
+    self.carrotCmdIndex = self.carrotIndex
+    self.carrotCmd, self.carrotArg = cmd, str(arg)
+
   def _overtake_write(self, cmd, arg):
     self.carrotCmdIndex += 100
     self.carrotCmd = cmd

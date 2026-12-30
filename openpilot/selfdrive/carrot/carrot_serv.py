@@ -2400,11 +2400,7 @@ class CarrotServ(AutoOvertakeServMixin):
         self.set_time(json.get("epochTime"))
 
     if "carrotCmd" in json:
-      #print(json.get("carrotCmd"), json.get("carrotArg"))
-      self.carrotCmdIndex = self.carrotIndex
-      self.carrotCmd = json.get("carrotCmd")
-      self.carrotArg = json.get("carrotArg")
-      print(f"carrotCmd = {self.carrotCmd}, {self.carrotArg}")
+      self._receive_app_command(json)  # lfa2: only local planners issue OVERTAKE and BOOST
 
     self.active_count = 80
     now = time.monotonic()

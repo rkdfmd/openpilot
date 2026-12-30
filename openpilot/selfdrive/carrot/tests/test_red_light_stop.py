@@ -309,3 +309,39 @@ def test_planner_takes_up_the_stop_again_when_the_light_comes_back(planner):
   for _ in range(6):
     carrot = planner()
   assert carrot.xState == XState.e2eStop and carrot.stop_dist < distance + 1.
+
+
+@pytest.mark.parametrize("kph", [60, 80, 90, 92])
+def test_recovered_stop_distance_across_far_range(kph):
+  ratio = 1. - .003 * kph
+  for distance in (49., 50., 119., 120., 135., 150., 160., 170., 200.):
+    shortened = distance * distance_ratio(distance, ratio)
+    assert full_distance(shortened, ratio) == pytest.approx(distance, abs=.01)
+
+
+def test_motorway_break_requires_new_confirmation(planner, monkeypatch):
+  from openpilot.selfdrive.carrot import signal_road_policy
+  for _ in range(40):
+    before = planner(car())
+  assert before.red_light.lead_goes_on
+  monkeypatch.setattr(signal_road_policy, 'signal_detection_suspended', lambda sm: True)
+  for _ in range(80):
+    planner(red=False)
+  monkeypatch.setattr(signal_road_policy, 'signal_detection_suspended', lambda sm: False)
+  after = planner(car())
+  assert after.xState == XState.lead
+  assert not after.red_light.lead_goes_on
+  assert after.red_light.frames == 1
+  for _ in range(CONFIRM_FRAMES - 1):
+    after = planner(car())
+  assert after.xState == XState.e2eStop
+
+
+def test_distance_filter_uses_current_plan_extension(planner):
+  for _ in range(12):
+    carrot = planner(v_ego=24., distance=151.)
+  assert carrot.xState == XState.e2eStop and carrot.red_light.beyond > 0.
+  samples = []
+  carrot.update_stop_dist = lambda d: samples.append(d) or d
+  planner(red=False)
+  assert samples == pytest.approx([167. * 31 / 32], abs=.001)

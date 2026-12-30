@@ -96,10 +96,18 @@ def distance_ratio(stop_x, ratio):
 def full_distance(stop_dist, ratio):
   """The distance that distance_ratio shortened to stop_dist."""
   ratio = max(ratio, .5)
-  full = stop_dist / ratio
-  for _ in range(4):
-    full = stop_dist / distance_ratio(full, ratio)
-  return full
+  # Within each interval the scale is linear, so the shortened distance is quadratic.
+  # Invert it directly. A few fixed-point iterations overestimate the distance near 150 m.
+  if stop_dist <= 0. or ratio >= 1.:
+    return stop_dist
+  scale = 1. - ratio
+  for i, right in enumerate(RATIO_BP_M[1:]):
+    if stop_dist <= right * (1. - scale * RATIO_SHARE[i + 1]):
+      left = RATIO_BP_M[i]
+      slope = scale * (RATIO_SHARE[i] - RATIO_SHARE[i + 1]) / (right - left)
+      intercept = 1. - scale * RATIO_SHARE[i] - slope * left
+      return 2. * stop_dist / (intercept + math.sqrt(max(0., intercept ** 2 + 4. * slope * stop_dist)))
+  return stop_dist / (1. - scale * RATIO_SHARE[-1])
 
 
 def beyond_plan(v_plan):
@@ -115,6 +123,9 @@ class RedLightWatch:
   and a car that already slows down for something else."""
 
   def __init__(self):
+    self.reset()
+
+  def reset(self):
     self.frames = 0
     self.lead_goes_on = False
     self.seen = self.lost = self.known = 0

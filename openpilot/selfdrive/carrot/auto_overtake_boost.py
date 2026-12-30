@@ -9,6 +9,7 @@ BOOST_MAX_FRAMES = 13000   # 130 s; carrot_serv ends a boost after 120 s at the 
 BRAKED_FRAMES = 1000       # for 10 s after braking, a speed above the driver's own one still comes from the boost
 ENGAGED_AGAIN_FRAMES = 20  # carControl follows the brake a few frames later
 SAME_KPH = 0.5
+BOOST_VALUES = {str(kph): kph for kph in range(21)}  # canonical commands from the two settings, including restore
 
 
 class PassBoostMixin:
@@ -19,8 +20,8 @@ class PassBoostMixin:
 
   def _pass_boost(self, CS, CC):
     """Once per frame, after the set speed of this frame is known."""
-    new_command = self.carrot_cmd_index != self.pass_cmd_index and self.carrot_cmd == "BOOST" and self.carrot_arg.isdigit()
-    boost = int(self.carrot_arg) if new_command else None
+    new_command = self.carrot_cmd_index != self.pass_cmd_index and self.carrot_cmd == "BOOST"
+    boost = BOOST_VALUES.get(self.carrot_arg) if new_command else None
     self.pass_cmd_index = self.carrot_cmd_index
     self.pass_frames += 1
     engaged = CC.enabled and not CS.brakePressed
