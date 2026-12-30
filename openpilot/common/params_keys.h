@@ -11,14 +11,15 @@ inline static std::unordered_map<std::string, ParamKeyAttributes> keys = {
     {"AutoOvertakeActive", {CLEAR_ON_MANAGER_START | CLEAR_ON_IGNITION_ON, BOOL}},  // long LFA press, off at every start
     {"AutoOvertakeSpeedDiff", {PERSISTENT, INT, "5"}},
     {"AutoOvertakeTime", {PERSISTENT, INT, "5"}},
-    {"AutoOvertakeBoost", {PERSISTENT, INT, "10"}},
+    {"AutoOvertakeBoost", {PERSISTENT, INT, "5"}},
+    {"AutoOvertakeBoostMigrated", {PERSISTENT, BOOL}},  // the former default of 10 km/h was replaced once
     {"AutoOvertakeReturnDelay", {PERSISTENT, INT, "3"}},
     {"AutoOvertakeEnforcement", {PERSISTENT, INT, "0"}},
     {"AutoOvertakeRightFirst", {PERSISTENT, BOOL, "1"}},
     {"VehicleNaviAtcOvertake", {PERSISTENT, BOOL, "0"}},
     {"VehicleNaviAtcOvertakeSpeedDiff", {PERSISTENT, INT, "5"}},
     {"VehicleNaviAtcOvertakeTime", {PERSISTENT, INT, "5"}},
-    {"VehicleNaviAtcOvertakeBoost", {PERSISTENT, INT, "10"}},
+    {"VehicleNaviAtcOvertakeBoost", {PERSISTENT, INT, "5"}},
     {"VehicleNaviAtcOvertakeReturnDelay", {PERSISTENT, INT, "3"}},
     {"VehicleNaviAtcOvertakeEnforcement", {PERSISTENT, INT, "0"}},
     {"VehicleNaviAtcOvertakeRightFirst", {PERSISTENT, BOOL, "1"}},

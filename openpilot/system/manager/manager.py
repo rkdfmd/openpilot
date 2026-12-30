@@ -14,6 +14,7 @@ from openpilot.common.utils import atomic_write
 from openpilot.common.basedir import BASEDIR
 from openpilot.common.params import Params, ParamKeyFlag
 from openpilot.common.atc_params import migrate_atc_params
+from openpilot.common.auto_overtake_params import migrate_auto_overtake_params  # lfa2
 from openpilot.common.lateral_geometry_params import migrate_lateral_geometry_params
 from openpilot.common.stopping_params import get_stopping_speed
 from openpilot.common.repo_update import release_boot_lock
@@ -89,6 +90,7 @@ def manager_init() -> UpdateStatus:
   configure_monitoring(params)
   migrate_atc_params(params)
   migrate_lateral_geometry_params(params)
+  migrate_auto_overtake_params(params)  # lfa2
 
   # set unset params to their default value
   for k in params.all_keys():

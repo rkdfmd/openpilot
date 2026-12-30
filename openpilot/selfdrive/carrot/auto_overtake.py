@@ -253,7 +253,7 @@ class AutoOvertake:
     self.right_of_home = 0        # lanes we moved right of the driver's lane: from there one change left is no pass
     self.speed_diff_kph = 5.0
     self.sustain_s = 5.0
-    self.boost_kph = 10.0
+    self.boost_kph = 5.0
     self.return_delay_s = 3.0
     self.enforcement_mode = 0     # 0: no start in zones, 1: no boost in zones, 2: boost allowed
     self.cooldown_until = self.early_from = 0.0

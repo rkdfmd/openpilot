@@ -42,7 +42,7 @@ class AutoOvertakeServMixin(LaneGuideServMixin):
       self._get_bool_param(prefix, False),
       self._get_int_param(prefix + "SpeedDiff", 5),
       self._get_int_param(prefix + "Time", 5),
-      self._get_int_param(prefix + "Boost", 10),
+      self._get_int_param(prefix + "Boost", 5),
       self._get_int_param(prefix + "ReturnDelay", 3),
       self._get_int_param(prefix + "Enforcement", 0),
       self._get_bool_param(prefix + "RightFirst", True),

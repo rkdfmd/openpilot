@@ -25,7 +25,7 @@ def test_auto_overtake_is_opt_in_with_detail_settings(settings, params):
   assert (master["min"], master["max"], master["default"]) == (0, 1, 0)
   assert master["control"] == "toggle" and master["risk"] == "high"
   assert not master.get("detail_parent")
-  children = {"AutoOvertakeSpeedDiff": (3, 20, 5), "AutoOvertakeTime": (2, 15, 5), "AutoOvertakeBoost": (0, 20, 10),
+  children = {"AutoOvertakeSpeedDiff": (3, 20, 5), "AutoOvertakeTime": (2, 15, 5), "AutoOvertakeBoost": (0, 20, 5),
               "AutoOvertakeReturnDelay": (2, 6, 3), "AutoOvertakeEnforcement": (0, 2, 0)}
   params_keys = PARAMS_KEYS_PATH.read_text(encoding="utf-8")
   assert '{"AutoOvertake", {PERSISTENT, BOOL, "0"}}' in params_keys

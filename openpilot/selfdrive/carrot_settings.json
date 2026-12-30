@@ -1964,7 +1964,7 @@
       "cdescr": "超车时将设定速度提高该值，回到原车道后恢复。\n0为不加速。测速、区间测速和道路限速减速仍然优先。",
       "min": 0,
       "max": 20,
-      "default": 10,
+      "default": 5,
       "unit": 5,
       "detail_parent": "AutoOvertake",
       "display_unit": "speedKph"
@@ -2097,7 +2097,7 @@
       "cdescr": "超车时将设定速度提高该值，回到原车道后恢复。\n0为不加速。测速、区间测速和道路限速减速仍然优先。",
       "min": 0,
       "max": 20,
-      "default": 10,
+      "default": 5,
       "unit": 5,
       "detail_parent": "VehicleNaviAtcOvertake",
       "display_unit": "speedKph"
