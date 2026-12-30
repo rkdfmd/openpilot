@@ -345,3 +345,75 @@ def test_distance_filter_uses_current_plan_extension(planner):
   carrot.update_stop_dist = lambda d: samples.append(d) or d
   planner(red=False)
   assert samples == pytest.approx([167. * 31 / 32], abs=.001)
+
+
+def test_notice_waits_for_passing_lead_then_plays_once(planner):
+  for _ in range(38):
+    p = planner(car())
+    assert module.EventName.trafficStopping not in p.events.names
+  assert p.xState == XState.e2eStop and not p.red_light.said
+  assert module.EventName.trafficStopping in planner().events.names
+  assert not any(module.EventName.trafficStopping in planner().events.names for _ in range(40))
+
+
+def test_notice_retries_after_shared_cooldown(planner, monkeypatch):
+  clock = NS(now=100.)
+  monkeypatch.setattr(module, "time", NS(time=lambda: clock.now, monotonic=lambda: clock.now))
+  p = planner()
+  p.last_event_time = clock.now
+  for _ in range(30):
+    assert module.EventName.trafficStopping not in planner().events.names
+  clock.now += 5.1
+  assert module.EventName.trafficStopping in planner().events.names
+  clock.now += 6.
+  assert module.EventName.trafficStopping not in planner().events.names
+
+
+@pytest.mark.parametrize('speed', [40., 60., 75., 80., 85., 90., 91.])
+@pytest.mark.parametrize('frames', [1, 3, 5, 8, 10])
+def test_confirmed_stop_survives_a_short_go_plan(planner, speed, frames):
+  def step(red):
+    return planner(red=red, v_ego=speed / 3.6, distance=speed * 1.7)
+  for _ in range(55):
+    p = step(True)
+  assert p.xState == XState.e2eStop
+  distance = p.stop_dist
+  for _ in range(frames):
+    p = step(False)
+    assert p.xState == XState.e2eStop and p.stop_dist <= distance + 1.
+  for _ in range(8):
+    assert step(True).xState == XState.e2eStop
+  for _ in range(35):
+    p = step(False)
+  assert p.xState == XState.e2eCruise
+
+
+@pytest.mark.parametrize("kph,expected", [(91.99, True), (92., False), (92.01, False)])
+def test_far_stop_speed_boundary_in_model_message(planner, kph, expected):
+  for _ in range(30):
+    p = planner(v_ego=kph / 3.6, distance=185.)
+  assert (p.xState == XState.e2eStop) == expected
+
+
+@pytest.mark.parametrize("kph,distance", [(60., 140.), (80., 180.), (90., 200.)])
+def test_early_stop_precedes_notice(planner, kph, distance):
+  def step():
+    return planner(v_ego=kph / 3.6, distance=distance)
+
+  for _ in range(CONFIRM_FRAMES - 1):
+    assert step().xState != XState.e2eStop
+  p = step()
+  assert p.xState == XState.e2eStop
+  assert module.EventName.trafficStopping not in p.events.names
+  for _ in range(SAY_FRAMES - 1):
+    assert module.EventName.trafficStopping not in step().events.names
+  assert module.EventName.trafficStopping in step().events.names
+
+
+def test_muted_stop_cancelled_before_lead_clears(planner):
+  for _ in range(38):
+    planner(car())
+  for _ in range(25):
+    planner(car(), red=False)
+  for _ in range(10):
+    assert module.EventName.trafficStopping not in planner(red=False).events.names

@@ -1575,3 +1575,7 @@ msgstr "전방 충돌방지 보조(FCA) 이상"
 
 msgid "comma Connect is disabled"
 msgstr "comma Connect가 꺼져 있습니다"
+
+#: openpilot/selfdrive/selfdrived/events.py
+msgid "Stopping for red light"
+msgstr "정지합니다"

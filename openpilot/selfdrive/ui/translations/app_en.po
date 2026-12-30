@@ -1514,3 +1514,7 @@ msgstr "Driver camera unavailable"
 #: openpilot/selfdrive/selfdrived/events.py
 msgid "Monitoring driver controls"
 msgstr "Monitoring driver controls"
+
+#: openpilot/selfdrive/selfdrived/events.py
+msgid "Stopping for red light"
+msgstr "Stopping for red light"

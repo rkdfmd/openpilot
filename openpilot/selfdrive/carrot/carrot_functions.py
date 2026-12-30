@@ -372,6 +372,7 @@ class CarrotPlanner:
     v_ego_kph = v_ego * CV.MS_TO_KPH
     model_v = self.vFilter.process(v[-1])
     startSign = model_v > 5.0 or model_v > (v[0] + 2)
+    model_v = self.red_light.stop_plan_speed(model_v, v[-1], self.xState == XState.e2eStop, v_ego)  # lfa2
 
     if v_ego_kph < 1.0:
       stopSign = model_x < 20.0 and model_v < 10.0
@@ -480,15 +481,17 @@ class CarrotPlanner:
     if now - self.last_event_time > 5.0:
       self.events.add(event_name)
       self.last_event_time = now
+      return True
+    return False
 
   def add_signal_event(self, event_name, *, immediate=False):
     # A lead at any distance mutes signal notices, independently of control.
     if self.signal_lead_present:
-      return
+      return False
     if immediate:
       self.events.add(event_name)
-    else:
-      self.add_event(event_name)
+      return True
+    return self.add_event(event_name)
 
   def _update_driving_mode(self, sm):
     self.drivingModeDetector.update_data(
@@ -617,8 +620,6 @@ class CarrotPlanner:
       self.trafficState = TrafficState.off
     elif self.red_light.hold(self.xState == XState.e2eStop, self.trafficState == TrafficState.red) and not suspended:
       stop_hold = True  # lfa2: also above 3 m/s, but not for longer than half a second
-    if self.red_light.say_stop(self.xState == XState.e2eStop, self.trafficState == TrafficState.red):  # lfa2
-      self.add_signal_event(EventName.trafficStopping)
 
     start_hold = False
     self.signal_observation_color = 0
@@ -752,7 +753,8 @@ class CarrotPlanner:
           if stop_hold:
             # A green/off frame carries the model's go plan (~140 m) into xStopFilter and _stop_x_rl for ~1 s. Track
             # only frames that plan a stop, so the target dead-reckons through them and still converges on the line.
-            if self.actual_stop_distance > 10.0 and v[-1] < max(3.0, v[0] * 0.7):
+            end_ratio = 0.5 if self.red_light.lost else 0.7  # lfa2: a go plan must not push a held target away
+            if self.actual_stop_distance > 10.0 and v[-1] < max(3.0, v[0] * end_ratio):
               raw_x = x[31] + self.red_light.beyond  # lfa2
               hold_x = raw_x * self.red_light.distance_ratio(raw_x, self.trafficStopAdjustRatio)
               if self.red_light.resumed:  # lfa2: the distance still contains the plan to go on
@@ -879,6 +881,11 @@ class CarrotPlanner:
         self.add_signal_event(EventName.trafficSignChanged, immediate=True)
       if self._prepare_runtime is not None:
         self._prepare_runtime.record_prepare(self.prepare_decision)
+    # lfa2: only announce a confirmed model stop that survived driver and lead arbitration.
+    # Muting or cooldown may end while this same stop is still active.
+    stopping = self.xState == XState.e2eStop and self.user_stop_distance < 0 and not suspended
+    if self.red_light.say_stop(stopping, self.trafficState == TrafficState.red):
+      self.red_light.said = self.add_signal_event(EventName.trafficStopping)
     #return v_cruise, stop_dist, mode
 
     return v_cruise_kph

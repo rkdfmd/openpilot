@@ -136,6 +136,16 @@ class TestSoundd:
         assert sound.getframerate() == 48000
         assert abs(sound.getnframes() / sound.getframerate() - duration) < 0.001
 
+  def test_stop_sentence_plays_once_across_audio_buffers(self):
+    soundd = Soundd.__new__(Soundd)
+    soundd.current_alert = AudibleAlert.none
+    soundd.current_sound_frame = 0
+    soundd.current_volume = 1.
+    soundd.loaded_sounds = {AudibleAlert.stopping: np.arange(1, 7, dtype=np.float32)}
+    for expected in ([1, 2, 3, 4], [5, 6, 0, 0], [0, 0, 0, 0]):
+      soundd.update_alert(AudibleAlert.stopping, 'trafficStopping/warning')
+      np.testing.assert_allclose(soundd.get_sound_data(4), expected)
+
   def test_ready_chime_plays_once_and_warning_interrupts_it(self):
     soundd = Soundd.__new__(Soundd)
     soundd.current_alert = AudibleAlert.none

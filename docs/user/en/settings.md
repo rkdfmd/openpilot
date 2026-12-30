@@ -268,7 +268,7 @@ Compact sharp turns also use a shorter geometry window to avoid flattening them 
 
 Route geometry checks small isolated kinks against a wider section and plans braking from the remaining distance. Once a curve is behind the vehicle, its old limit is released so the existing controller can accelerate on the straight if no other constraint applies.
 
-`TrafficLightDetectMode` is `0` off, `1` stop detection, or `2` stop and go detection. This is model-based assistance; the driver must always verify the signal.
+`TrafficLightDetectMode` is `0` off, `1` stop detection, or `2` stop and go detection. This is model-based assistance; the driver must always verify the signal. A detected lead delays the stop message and voice notice. If the same stop remains active after the lead clears, the notice plays once.
 
 <a id="vnavi"></a>
 ### Stock Navi (vNAVI) — 12 top-level + 5 cancel-detail settings

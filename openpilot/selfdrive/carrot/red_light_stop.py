@@ -14,6 +14,7 @@ CONFIRM_FRAMES = 6         # 0.3 s
 MIN_SPEED = 20 * CV.KPH_TO_MS
 MAX_KPH = 92.0             # check_model_stopping sees no red light above 82
 MAX_SIDE_M = 5.0
+MAX_SPEED = float(np.float32(MAX_KPH * CV.KPH_TO_MS))  # Compare in the same precision as modelV2.velocity.x.
 # As far as a 10 s plan can show a stop. check_model_stopping ends at 120 m up to 60 km/h and 150 m from 80 km/h.
 SPEED_BP_KPH, RANGE_M = [47., 60., 80., 90.], [120., 150., 190., 210.]
 # trafficStopAdjustRatio shortens the distance to brake in time. There is room for less of that far away.
@@ -137,6 +138,11 @@ class RedLightWatch:
 
   distance_ratio = staticmethod(distance_ratio)
 
+  def stop_plan_speed(self, filtered, current, stopping, v_ego):
+    # Once a stop is established, compare position and speed from the same plan.
+    # Keep the filtered start/green decision and the original slow-roll policy.
+    return current if stopping and self.seen >= SEEN_BP[1] and v_ego > 3. else filtered
+
   def update(self, stop_sign, v0, v_end, stop_x, side, a_ego, lead, stopping=False, v_plan=None):
     """Return whether the plan stops for a red light. stop_sign is the answer of check_model_stopping."""
     kph = v0 * CV.MS_TO_KPH
@@ -145,9 +151,13 @@ class RedLightWatch:
       self.frames, self.lead_goes_on = 0, False
       return False
     slow, end = (1., max(v0 * FULL_STOP_RATIO, 3.)) if stopping else (MIN_SPEED, v0 * FULL_STOP_RATIO)
-    stops = (v0 > slow and kph < MAX_KPH and v_end < end and abs(side) < MAX_SIDE_M
+    stops = (slow < v0 < MAX_SPEED and v_end < end and abs(side) < MAX_SIDE_M
              and 0. < stop_x < np.interp(kph, SPEED_BP_KPH, RANGE_M))
     self.frames = self.frames + 1 if stops else 0
+    # Only resume a confirmed, still-held target. Never accelerate admission of a new
+    # stop, a plan merely slowing down, or a stop behind another vehicle.
+    if stopping and self.seen >= SEEN_BP[1] and self.lost and not lead.status and stops and v_end < 3.:
+      self.frames = max(self.frames, CONFIRM_FRAMES)
     firm = self.frames >= CONFIRM_FRAMES
 
     if not lead.status:

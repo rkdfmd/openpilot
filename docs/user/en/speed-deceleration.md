@@ -389,14 +389,14 @@ Detection is disabled or limited in high-speed driving mode (`MyDrivingMode=4`),
 A red light is answered early as follows. There is no separate setting; this applies with `TrafficLightDetectMode` 1 or 2.
 
 - If the vehicle ahead drives on through the light, a stop that the model plans for at least 0.3 seconds begins anyway. If that vehicle slows down, control returns to following it.
-- From 82 to 92 km/h it stops only if the model plans to lose more than half of the speed. There is no detection above 92 km/h.
+- From 82 to 92 km/h it stops only if the model plans to lose more than half of the speed. Detection stops at 92 km/h.
 - When motorway driving suspends signal detection, the system clears previous signal timing and flash history. When detection resumes, it evaluates the new driving plan. If a signal briefly disappears and returns, the current plan supplies the stopping distance correction.
-- A red light counts from up to 150 m at 60 km/h and 190 m at 80 km/h. The farther away it is detected, the gentler the braking starts.
+- The planner considers predicted stops within 150 m at 60 km/h and 190 m at 80 km/h. Actual detection depends on when the model predicts a stop. Earlier detection allows gentler initial braking.
 - Once detected, it slows at once and evenly by the amount needed to reach the stop line. It never weakens the existing braking.
-- A red light that was detected for at least 1.4 seconds is kept through dropouts of up to 0.5 seconds while slowing. After a longer dropout, the same stop continues if the light is detected again within about 1.5 seconds. A detection shorter than 1 second may be false and is released at once. After the light turns green it can take about 0.5 seconds longer to accelerate again.
+- A red light that was detected for at least 1.4 seconds is kept through dropouts of up to 0.5 seconds while slowing. During this hold, the planner tracks the remaining distance so a brief go prediction does not move the target farther away. After a longer dropout, the same stop continues if the light is detected again within about 1.5 seconds. A detection shorter than 1 second may be false and is released at once. After the light turns green it can take about 0.5 seconds longer to accelerate again.
 - If the stop plan comes and goes regularly, as at a flashing light, the vehicle does not stop until the plan lasts for at least 1.5 seconds. It can slow briefly during the first two flashes.
 - A plan that only slows down and then drives through the intersection does not count as a red light.
-- The stop announcement comes after about 0.9 seconds of detection. Braking does not wait for it.
+- After about 0.9 seconds of confirmed stopping, “Stopping for red light” appears for about 1.5 seconds with one spoken notice. A detected lead or a recent announcement delays the notice. It plays only if the same stop is still active when the delay ends. Braking starts independently.
 
 > [!WARNING]
 > Flashing yellow and flashing red cannot be told apart. Stop at a flashing red light yourself.

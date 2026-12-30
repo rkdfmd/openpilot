@@ -1474,3 +1474,6 @@ msgstr ""
 msgid "🔥 Firehose Mode 🔥"
 msgstr "🔥 Firehose 模式 🔥"
 
+#: openpilot/selfdrive/selfdrived/events.py
+msgid "Stopping for red light"
+msgstr "紅燈停車"

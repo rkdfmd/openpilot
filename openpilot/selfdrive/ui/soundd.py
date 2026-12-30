@@ -57,7 +57,7 @@ sound_list: dict[int, tuple[str, int | None, float]] = {
   AudibleAlert.bsdWarning: ("audio_car_watchout.wav", None, MAX_VOLUME),
   AudibleAlert.laneChange: ("audio_lane_change.wav", None, MAX_VOLUME),
   AudibleAlert.stopStop: ("audio_stopstop.wav", None, MAX_VOLUME),
-  AudibleAlert.stopping: ("audio_stopping.wav", None, MAX_VOLUME),
+  AudibleAlert.stopping: ("audio_stopping.wav", 1, MAX_VOLUME),
   AudibleAlert.autoHold: ("audio_auto_hold.wav", None, MAX_VOLUME),
   AudibleAlert.engage2: ("audio_engage.wav", None, MAX_VOLUME),
   AudibleAlert.disengage2:  ("audio_disengage.wav", None, MAX_VOLUME),
@@ -257,6 +257,8 @@ class Soundd:
         ret[written_frames:written_frames+frames_to_write] = sound_data[current_sound_frame:current_sound_frame+frames_to_write]
         written_frames += frames_to_write
         self.current_sound_frame += frames_to_write
+        if num_loops == 1:  # Leave the rest of the final buffer silent for one-shot alerts.
+          break
 
     return ret * dm_warning_volume(alert, alert_type, volume)
 

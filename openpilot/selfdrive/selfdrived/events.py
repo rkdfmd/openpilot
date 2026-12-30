@@ -1174,12 +1174,10 @@ EVENTS: dict[int, dict[str, Alert | AlertCallbackType]] = {
       Priority.LOW, VisualAlert.none, AudibleAlert.none, .1),
   },
   EventName.trafficStopping: {
-    ET.WARNING: EngagementAlert(AudibleAlert.stopping),
-    #ET.WARNING: Alert(
-    #  "신호 감속정지중입니다.",
-    #  "",
-    #  AlertStatus.normal, AlertSize.small,
-    #  Priority.LOW, VisualAlert.none, AudibleAlert.stopping, 3.),
+    ET.WARNING: Alert(
+      tr_noop("Stopping for red light"), "",
+      AlertStatus.normal, AlertSize.small,
+      Priority.LOW, VisualAlert.none, AudibleAlert.stopping, 1.5),  # lfa2
   },
   EventName.audioPrompt: {
      ET.WARNING: EngagementAlert(AudibleAlert.prompt),
