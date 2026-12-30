@@ -9,7 +9,9 @@ from openpilot.cereal import car as car_msg, log
 from openpilot.common.realtime import DT_MDL
 from openpilot.selfdrive.carrot import carrot_functions as module
 from openpilot.selfdrive.carrot.carrot_functions import CarrotPlanner, TrafficState, XState
-from openpilot.selfdrive.carrot.red_light_stop import CONFIRM_FRAMES, GAP_FRAMES, KNOWN_MAX, SEEN_BP, SETTLE_FRAMES, SAY_FRAMES, EvenStop, FlashWatch, RedLightWatch
+from openpilot.selfdrive.carrot.red_light_stop import CONFIRM_FRAMES, GAP_FRAMES, KNOWN_MAX, SEEN_BP, SETTLE_FRAMES, SAY_FRAMES, EvenStop, FlashWatch, RedLightWatch, beyond_plan, \
+  distance_ratio, full_distance
+from openpilot.selfdrive.modeld.constants import ModelConstants
 from openpilot.selfdrive.carrot.traffic_stop import TrafficStopModelLeadMatcher
 
 LONG, GAP = SEEN_BP[1], GAP_FRAMES[1]
@@ -48,7 +50,7 @@ def test_lead_control_returns_when_the_car_brakes_or_is_gone(lead):
   assert not watch.lead_goes_on
 
 
-@pytest.mark.parametrize("change", [{'v_end': 9.}, {'x': 140.}, {'side': 6.}, {'v0': 5., 'v_end': 0., 'x': 20.}])
+@pytest.mark.parametrize("change", [{'v_end': 9.}, {'x': 150.}, {'side': 6.}, {'v0': 5., 'v_end': 0., 'x': 20.}])
 def test_only_a_plan_to_stop_ahead_counts(change):
   assert not see(RedLightWatch(), 40, lead=car(), **change)
 
@@ -56,6 +58,25 @@ def test_only_a_plan_to_stop_ahead_counts(change):
 @pytest.mark.parametrize("kph,expected", [(85., True), (90., True), (95., False)])
 def test_red_light_above_82_kph(kph, expected):
   assert see(RedLightWatch(), v0=kph / 3.6, x=150.) is expected
+
+
+@pytest.mark.parametrize("kph,x,expected", [(45., 122., False), (60., 145., True), (60., 155., False), (80., 185., True), (80., 195., False)])
+def test_a_red_light_counts_as_far_as_the_plan_can_show_it(kph, x, expected):
+  assert see(RedLightWatch(), v0=kph / 3.6, x=x) is expected
+
+
+def test_a_stop_beyond_the_plan_is_farther_away():
+  plan = lambda v, a: np.concatenate([np.full(28, 16.), v - a * (np.array(ModelConstants.T_IDXS[28:]) - 10.)])
+  assert beyond_plan(plan(8., 2.)) == pytest.approx(16.)
+  assert beyond_plan(plan(16., 1.)) == 40.
+  assert beyond_plan(plan(8., 0.5)) == 0. and beyond_plan(plan(0., 2.)) == 0.
+
+
+def test_distance_is_shortened_less_far_away_and_can_be_restored():
+  short = [x * distance_ratio(x, 0.76) for x in range(0, 230)]
+  assert short[50] == pytest.approx(38.) and short[120] == pytest.approx(91.2) and short[190] > 170.
+  assert all(b > a for a, b in zip(short, short[1:]))
+  assert all(full_distance(d, 0.76) == pytest.approx(x, rel=.02) for x, d in enumerate(short) if x > 50)
 
 
 def test_present_braking_that_the_model_continues_is_no_red_light():

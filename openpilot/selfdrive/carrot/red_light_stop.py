@@ -14,7 +14,12 @@ CONFIRM_FRAMES = 6         # 0.3 s
 MIN_SPEED = 20 * CV.KPH_TO_MS
 MAX_KPH = 92.0             # check_model_stopping sees no red light above 82
 MAX_SIDE_M = 5.0
-SPEED_BP_KPH, RANGE_M = [60., 80., 90.], [120., 150., 175.]
+# As far as a 10 s plan can show a stop. check_model_stopping ends at 120 m up to 60 km/h and 150 m from 80 km/h.
+SPEED_BP_KPH, RANGE_M = [47., 60., 80., 90.], [120., 150., 190., 210.]
+# trafficStopAdjustRatio shortens the distance to brake in time. There is room for less of that far away.
+RATIO_BP_M, RATIO_SHARE = [0., 50., 120., 170.], [0., 1., 1., 0.4]
+BEYOND_MAX_M = 40.0        # a stop that the plan does not reach within its 10 s, at the braking it ends with
+BEYOND_BRAKING = [1.0, 3.0]
 
 FULL_STOP_RATIO = 0.5      # the plan loses more than half of the speed within its 10 s
 LEAD_MIN_SPEED = 5.0       # a lead that drives on, rather than one that stops for the same light
@@ -84,6 +89,27 @@ class FlashWatch:
     return self.slow >= GO_FRAMES or (self.flashing and not self.steady and self.planned < STEADY_FRAMES)
 
 
+def distance_ratio(stop_x, ratio):
+  return 1. - (1. - ratio) * float(np.interp(stop_x, RATIO_BP_M, RATIO_SHARE))
+
+
+def full_distance(stop_dist, ratio):
+  """The distance that distance_ratio shortened to stop_dist."""
+  ratio = max(ratio, .5)
+  full = stop_dist / ratio
+  for _ in range(4):
+    full = stop_dist / distance_ratio(full, ratio)
+  return full
+
+
+def beyond_plan(v_plan):
+  """How far the car would still roll after the end of a plan that brakes until there."""
+  braking = float(v_plan[END_IDX] - v_plan[-1]) / END_TIME
+  if braking < BEYOND_BRAKING[0]:
+    return 0.
+  return min(float(v_plan[-1]) ** 2 / (2. * min(braking, BEYOND_BRAKING[1])), BEYOND_MAX_M)
+
+
 class RedLightWatch:
   """The model's plan to stop where check_model_stopping looks away: a lead that drives on through the light, 82-92 km/h,
   and a car that already slows down for something else."""
@@ -96,10 +122,14 @@ class RedLightWatch:
     self.holding = self.resumed = False
     self.flash = FlashWatch()
     self.said = False
+    self.beyond = 0.
+
+  distance_ratio = staticmethod(distance_ratio)
 
   def update(self, stop_sign, v0, v_end, stop_x, side, a_ego, lead, stopping=False, v_plan=None):
     """Return whether the plan stops for a red light. stop_sign is the answer of check_model_stopping."""
     kph = v0 * CV.MS_TO_KPH
+    self.beyond = beyond_plan(v_plan) if stopping and v_plan is not None and v_plan[-1] < v0 * 0.7 else 0.
     if v_plan is not None and self.flash.update(v_plan[-1] < max(v0 * 0.7, 3.), v_plan) and v0 > MIN_SPEED:
       self.frames, self.lead_goes_on = 0, False
       return False

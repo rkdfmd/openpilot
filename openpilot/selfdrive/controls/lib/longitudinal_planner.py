@@ -33,7 +33,7 @@ from openpilot.common.swaglog import cloudlog
 from openpilot.common.params import Params
 from openpilot.common.stopping_params import get_stopping_speed
 from openpilot.selfdrive.carrot.carrot_man_input import get_carrot_man
-from openpilot.selfdrive.carrot.red_light_stop import EvenStop  # lfa2
+from openpilot.selfdrive.carrot.red_light_stop import EvenStop, full_distance  # lfa2
 from openpilot.selfdrive.carrot.signal_stop_prepare import PrepareAccel
 from openpilot.selfdrive.carrot.signal_model_course import CourseSession
 from openpilot.selfdrive.controls.lib.cruise_coasting import CruiseCoastingPlan, coasting_percent, no_coasting_lead
@@ -491,7 +491,7 @@ class LongitudinalPlanner:
       return
     before = self.output_a_target
     # The filtered distance still contains the plan to go on after the light was lost for a moment.
-    distance = carrot.stop_dist / max(carrot.trafficStopAdjustRatio, .5) if carrot.red_light.holding else carrot._stop_x_rl
+    distance = full_distance(carrot.stop_dist, carrot.trafficStopAdjustRatio) if carrot.red_light.holding else carrot._stop_x_rl
     self.output_a_target = even.apply(before, cs.aEgo, cs.vEgo, distance, carrot.red_light.lost > 0)
     if self.output_a_target < before:
       self.output_v_target_now = min(self.output_v_target_now, max(0., cs.vEgo + self.output_a_target * self.dt))
