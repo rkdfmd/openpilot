@@ -28,7 +28,7 @@ from dataclasses import dataclass, field
 
 from openpilot.selfdrive.carrot.auto_overtake_lane import LanePosition, RightLane
 from openpilot.selfdrive.carrot.auto_overtake_tracks import PassedCar, TargetCar
-from openpilot.selfdrive.controls.lib.desire_lib.hidden_car import HiddenCar
+from openpilot.selfdrive.controls.lib.desire_lib.hidden_car import STEADY_LIMIT_S, HiddenCar
 
 IDLE = "idle"
 CHANGE_LEFT = "left"
@@ -249,7 +249,7 @@ class AutoOvertake:
     self.right_blocked_until = 0.0
     self.passed_car = PassedCar()
     self.target = TargetCar()
-    self.beside = {side: HiddenCar() for side in SIDE_NAMES}
+    self.beside = {side: HiddenCar(STEADY_LIMIT_S) for side in SIDE_NAMES}
     self.right_of_home = 0        # lanes we moved right of the driver's lane: from there one change left is no pass
     self.speed_diff_kph = 5.0
     self.sustain_s = 5.0

@@ -1,7 +1,7 @@
 """A neighbour between the view of the front radar and the blind-spot sensor is not forgotten."""
 import pytest
 
-from openpilot.selfdrive.controls.lib.desire_lib.hidden_car import LIMIT_S, REAR_INSIDE_M, UNSURE_S, HiddenCar
+from openpilot.selfdrive.controls.lib.desire_lib.hidden_car import LIMIT_S, REAR_INSIDE_M, STEADY_LIMIT_S, UNSURE_S, HiddenCar
 
 DT = 0.05
 V = 25.0
@@ -86,13 +86,15 @@ def test_much_slower_car_that_stops_or_turns_off_beside_us_is_forgotten_at_once(
 
 
 @pytest.mark.parametrize("speed,rear,hidden", [(-3.8, True, True), (-3.8, False, False), (-5.0, True, False)])
-def test_overtaken_car_that_never_turns_up_behind_us_is_still_beside_us(speed, rear, hidden):
+@pytest.mark.parametrize("steady_limit", [LIMIT_S, STEADY_LIMIT_S])
+def test_overtaken_car_that_never_turns_up_behind_us_is_still_beside_us(speed, rear, hidden, steady_limit):
   """The rear distance has shown one before that we overtook as fast. The blind-spot sensor alone is not that reliable.
   One that is 18 km/h slower cannot take up our speed within the few metres beside us: it has left that lane."""
   road = Road(rear=rear)
+  road.car = HiddenCar(steady_limit)
   road.step(6.0, speed, 8.0)
   road.step(6.0, speed, 1.0)
-  road.step(None, 0.0, LIMIT_S - 1.0)
+  road.step(None, 0.0, steady_limit - 1.0)
   assert road.car.hidden == hidden
   road.step(None, 0.0, 1.0)
   assert not road.car.hidden  # it may have left the lane beside us
@@ -156,10 +158,17 @@ def test_car_from_behind_that_takes_up_our_speed_beside_us_is_not_ahead_of_us():
   assert not road.car.hidden
 
 
-def test_it_is_forgotten_in_the_end():
+@pytest.mark.parametrize("change,steady,limit", [(0.0, STEADY_LIMIT_S, STEADY_LIMIT_S), (1.0, STEADY_LIMIT_S, STEADY_LIMIT_S), (2.5, STEADY_LIMIT_S, LIMIT_S), (0.0, LIMIT_S, LIMIT_S)])
+def test_it_is_forgotten_in_the_end(change, steady, limit):
+  """Two cars that hold their speed can stay side by side for minutes."""
   road = Road()
+  road.car = HiddenCar(steady)
   road.step(4.0, 0.0, 1.0)
-  road.step(1.0, 0.0, LIMIT_S - 1.0)
+  road.step(1.0, 0.0, 2.0)
+  road.v += change
+  road.step(1.0, 0.0, 1.0)
+  road.v -= change
+  road.step(1.0, 0.0, limit - 4.0)
   assert road.car.hidden
   road.step(1.0, 0.0, 2.0)
   assert not road.car.hidden

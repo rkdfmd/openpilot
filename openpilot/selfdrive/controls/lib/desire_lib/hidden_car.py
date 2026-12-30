@@ -3,7 +3,7 @@
 The front radar loses a neighbour a few metres ahead of our bumper, and the blind-spot sensor reports it only from about
 the middle of our car on, later still when we are the faster one. At nearly our speed a car stays in between for a long
 time: there "nothing beside us" only means "nothing seen". It is remembered until a sensor shows it again, until it must
-have come out of there at its last known speed, or for a minute at most. Cars whose corner radar works have no such gap.
+have come out of there at its last known speed, or for a minute at most: three while we hold our speed. Cars whose corner radar works have no such gap.
 
 Positions are those of its rear end, in metres ahead of our front bumper.
 """
@@ -34,13 +34,17 @@ TREND_S = 1.0           # it was speeding up before we lost sight of it: assume 
 TREND_MIN = 0.3         # m/s2
 STAYS_MPS = 4.7         # on average slower than this through the blind spot, it may stop beside us (braking at 1 m/s2)
 LIMIT_S = 60.0
+STEADY_LIMIT_S = 180.0   # two cars that both hold their speed can stay side by side much longer
+STEADY_MPS = 2.0        # our own speed has varied by less than this
 UNSURE_S = 30.0         # it has probably left, and the sensors of this car did not show it
 
 
 class HiddenCar:
   """One side. `hidden`: a car was right beside us and nothing has shown yet that it is gone."""
-  def __init__(self):
+  def __init__(self, steady_limit=LIMIT_S):
+    self.steady_limit = steady_limit  # a pass can wait longer than a route-guided change before its exit
     self.last = -math.inf
+    self.last_v = 0.0
     self.reports_mps = 0.0      # the sensors at the back of this car have shown one that we overtook this fast
     self.reset()
 
@@ -63,6 +67,8 @@ class HiddenCar:
     self.stays = False          # so slowly that it may have stopped beside us
     self.keeps_up = False       # it can have taken up our speed before the blind spot
     self.limit = LIMIT_S
+    self.speeds = (0.0, 0.0)    # our slowest and fastest since then
+    self.lost_slower = 0.0      # and by how much it was slower than us
 
   @property
   def hidden(self):
@@ -71,6 +77,8 @@ class HiddenCar:
   def _hide(self, now, position, speed, gain=0.0, left_bsd=False, stays=False, keeps_up=False, limit=LIMIT_S):
     self.ghost, self.since, self.gain, self.limit = [position, speed], now, gain, limit
     self.left_bsd, self.stays, self.keeps_up = left_bsd, stays, keeps_up
+    self.speeds = (math.inf, -math.inf)
+    self.lost_slower = self.last_v - speed
 
   def update(self, now, v_ego, ahead, bsd, rear=0.0, front=0.0, lead=None, radar_ok=True):
     """ahead: (distance, relative speed[, distance to the side of our path]) of the cars seen in that lane; rear, front:
@@ -78,6 +86,7 @@ class HiddenCar:
     elapsed, self.last = min(max(now - self.last, 0.0), 0.5), now
     if not math.isfinite(v_ego):
       return
+    self.last_v = v_ego
     for car in (self.car, self.inside, self.ghost):
       if car:
         car[0] += (car[1] - v_ego) * elapsed
@@ -160,12 +169,16 @@ class HiddenCar:
   def _follow_ghost(self, now, v_ego, seen):
     if self.ghost is None:
       return
+    self.speeds = (min(self.speeds[0], v_ego), max(self.speeds[1], v_ego))
+    # Lost at the front and never reported at the back, though the sensors there do show such a car: it is still beside us.
+    lasting = self.limit == LIMIT_S or not self.left_bsd and self.lost_slower <= self.reports_mps
+    limit = max(self.steady_limit, self.limit) if lasting and self.speeds[1] - self.speeds[0] < STEADY_MPS else self.limit
     slack = DRIFT_MPS * (now - self.since)
     # The sensors at the back would have reported it on the way there: as they did not, the car keeps up with us.
     unreported = self.keeps_up and not self.left_bsd and v_ego - self.ghost[1] <= max(SURE_MPS, self.reports_mps)
     behind = self.ghost[0] + slack < BEHIND_M and not unreported
     ahead = self.ghost[0] - slack > CLOSE_M and not self.stays
-    if seen or behind or ahead or now - self.since > self.limit:
+    if seen or behind or ahead or now - self.since > limit:
       self.ghost = None
 
   @staticmethod
