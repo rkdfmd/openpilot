@@ -23,17 +23,18 @@ class Params:
 
 
 @pytest.mark.parametrize("key", BOOST_KEYS)
-@pytest.mark.parametrize("stored,expected", [(None, None), (0, 0), (5, 5), (10, 5), (15, 15), (20, 20)])
-def test_only_the_former_default_is_replaced(key, stored, expected):
+@pytest.mark.parametrize("stored,expected", [(None, None), (0, 0), (3, 3), (5, 0), (10, 0), (15, 15), (20, 20)])
+def test_only_a_former_default_is_replaced(key, stored, expected):
   params = Params(**({} if stored is None else {key: stored}))
   migrate_auto_overtake_params(params)
   assert params.get(key) == expected and params.get_bool(MIGRATED_KEY)
 
 
 @pytest.mark.parametrize("key", BOOST_KEYS)
-def test_a_boost_of_10_chosen_afterwards_stays(key):
+@pytest.mark.parametrize("chosen", [5, 10])
+def test_a_boost_chosen_afterwards_stays(key, chosen):
   params = Params(**{key: 10})
   migrate_auto_overtake_params(params)
-  params.put_int(key, 10)
+  params.put_int(key, chosen)
   migrate_auto_overtake_params(params)
-  assert params.get(key) == 10
+  assert params.get(key) == chosen

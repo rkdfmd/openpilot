@@ -25,15 +25,18 @@ def test_auto_overtake_is_opt_in_with_detail_settings(settings, params):
   assert (master["min"], master["max"], master["default"]) == (0, 1, 0)
   assert master["control"] == "toggle" and master["risk"] == "high"
   assert not master.get("detail_parent")
-  children = {"AutoOvertakeSpeedDiff": (3, 20, 5), "AutoOvertakeTime": (2, 15, 5), "AutoOvertakeBoost": (0, 20, 5),
+  children = {"AutoOvertakeSpeedDiff": (3, 20, 5), "AutoOvertakeTime": (2, 15, 5), "AutoOvertakeBoost": (0, 20, 0),
               "AutoOvertakeReturnDelay": (2, 6, 3), "AutoOvertakeEnforcement": (0, 2, 0)}
   params_keys = PARAMS_KEYS_PATH.read_text(encoding="utf-8")
   assert '{"AutoOvertake", {PERSISTENT, BOOL, "0"}}' in params_keys
   for name, (low, high, default) in children.items():
     item = by_name[name]
     assert (item["min"], item["max"], item["default"]) == (low, high, default)
-    assert item["detail_parent"] == "AutoOvertake" and item["group"] == master["group"]
+    # The extra speed has its own row below the switch; the others are on its detail screen.
+    assert item.get("detail_parent") == (None if name == "AutoOvertakeBoost" else "AutoOvertake") and item["group"] == master["group"]
     assert f'{{"{name}", {{PERSISTENT, INT, "{default}"}}}}' in params_keys
+  boost = by_name["AutoOvertakeBoost"]
+  assert (boost["unit"], boost["control"]) == (1, "slider") and "AutoOvertakeBoost" in master["related"]
   right = by_name["AutoOvertakeRightFirst"]
   assert (right["min"], right["max"], right["default"], right["control"], right["risk"]) == (0, 1, 1, "toggle", "high")
   assert right["detail_parent"] == "AutoOvertake" and right["group"] == master["group"]
@@ -56,7 +59,7 @@ def test_stock_navi_auto_overtake_mirrors_the_general_settings(settings, params)
     assert stock["group"] == by_name["VehicleNaviAtcSeparateSettings"]["group"]
     for key in ("min", "max", "default", "unit", "control", "options", "display_unit"):
       assert stock.get(key) == general.get(key), (stock["name"], key)
-    assert stock.get("detail_parent") == ("VehicleNaviAtcOvertake" if suffix else None)
+    assert stock.get("detail_parent") == (None if suffix in ("", "Boost") else "VehicleNaviAtcOvertake")
     kind = "BOOL" if suffix in ("", "RightFirst") else "INT"
     assert f'{{"{stock["name"]}", {{PERSISTENT, {kind}, "{general["default"]}"}}}}' in params_keys
   assert "VehicleNaviAtcSeparateSettings" in by_name["VehicleNaviAtcOvertake"]["related"]
