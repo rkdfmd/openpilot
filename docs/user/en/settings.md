@@ -270,6 +270,8 @@ Route geometry checks small isolated kinks against a wider section and plans bra
 
 `TrafficLightDetectMode` is `0` off, `1` stop detection, or `2` stop and go detection. This is model-based assistance; the driver must always verify the signal. A detected lead delays the stop message and voice notice. If the same stop remains active after the lead clears, the notice plays once.
 
+Once a flashing pattern is recognized, the planner filters stale stop predictions in both phases. It cannot distinguish lamp colors and may slow initially.
+
 <a id="vnavi"></a>
 ### Stock Navi (vNAVI) — 12 top-level + 5 cancel-detail settings
 

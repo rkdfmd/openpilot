@@ -252,7 +252,7 @@ def planner(monkeypatch):
   carrot = CarrotPlanner()
   carrot._traffic_stop_model_lead_matcher = TrafficStopModelLeadMatcher()
 
-  def step(lead=NO_LEAD, red=True, v_ego=16.7, distance=100.):
+  def step(lead=NO_LEAD, red=True, v_ego=16.7, distance=100., trajectory=None):
     end = (2., distance) if red else (16.7, 167.)
     times = np.linspace(0., 1., 33)
     cs = car_msg.CarState.new_message(vEgo=v_ego, vEgoCluster=v_ego, vCluRatio=1.)
@@ -260,6 +260,8 @@ def planner(monkeypatch):
     model.position.x = [float(t * end[1]) for t in times]
     model.position.y = [0.] * 33
     model.velocity.x = [float(v_ego + t * (end[0] - v_ego)) for t in times]
+    if trajectory is not None:
+      model.position.x, model.velocity.x = trajectory
     model.meta.desireState = [1.] + [0.] * 7
     radar = log.RadarState.new_message()
     if lead.status:
@@ -417,3 +419,62 @@ def test_muted_stop_cancelled_before_lead_clears(planner):
     planner(car(), red=False)
   for _ in range(10):
     assert module.EventName.trafficStopping not in planner(red=False).events.names
+
+
+def crossing_plan(speed, end_speed, duration):
+  times = np.array(ModelConstants.T_IDXS)
+  t = np.minimum(times, duration)
+  a = (end_speed - speed) / duration
+  return (speed * t + .5 * a * t**2 + end_speed * (times - t)).tolist(), (speed + a * t).tolist()
+
+
+@pytest.mark.parametrize('kph', [25., 40., 60., 80.])
+@pytest.mark.parametrize('lit,dark', [(8, 8), (10, 10), (14, 6), (20, 8)])
+@pytest.mark.parametrize('roll_ratio', [1., .8])
+def test_flash_cannot_reenter_on_dark_frames(planner, kph, lit, dark, roll_ratio):
+  speed = kph / 3.6
+  stop = crossing_plan(speed, 0., 6.)
+  through = crossing_plan(speed, speed * roll_ratio, 4.)
+  for _ in range(30):
+    planner(v_ego=speed, trajectory=through)
+  for cycle in range(5):
+    for plan in [stop] * lit + [through] * dark:
+      p = planner(v_ego=speed, trajectory=plan)
+      if cycle >= 2:
+        assert p.red_light.flash.flashing
+        assert p.trafficState != TrafficState.red
+        assert module.EventName.trafficStopping not in p.events.names
+        if not p.red_light.holding:
+          assert p.stop_dist >= 300.
+  for _ in range(45):
+    p = planner(v_ego=speed, trajectory=stop)
+  assert p.xState == XState.e2eStop and p.stop_dist < 300.
+
+
+@pytest.mark.parametrize('kph', [25., 30., 40., 50., 60., 80.])
+def test_slowing_to_cross_does_not_trigger_on_recovery(planner, kph):
+  v = kph / 3.6
+  through = crossing_plan(v, v, 4.)
+  slow = crossing_plan(v, max(3.6, v * .4), 6.)
+  for plan in [through] * 30 + ([slow] * 10 + [through] * 10) * 5:
+    p = planner(v_ego=v, trajectory=plan)
+    assert p.xState != XState.e2eStop and p.stop_dist >= 300.
+
+
+def test_hold_and_stronger_braking_survive_a_through_frame():
+  watch, even = seen(LONG), EvenStop()
+  before = even.apply(0., -.3, 16., 60.)
+  watch.update(False, 16., 16., 160., 0., 0., NO_LEAD, stopping=True, v_plan=GO_PLAN)
+  assert watch.through_plan and watch.hold(True, False)
+  assert even.apply(0., -.3, 16., 55., lost=watch.through_plan) == before
+  assert even.apply(-3.5, -.3, 16., 55., lost=watch.through_plan) == -3.5
+  assert not watch.say_stop(True, True)
+  watch.update(True, 16., 0., 60., 0., 0., NO_LEAD, stopping=True, v_plan=STOP_PLAN)
+  assert not watch.through_plan and watch.say_stop(True, True)
+
+
+def test_single_through_prediction_does_not_cancel_active_stop():
+  watch = RedLightWatch()
+  assert watch.update(True, 16., 1., 65., 0., 0., NO_LEAD, stopping=True, v_plan=GO_PLAN)
+  assert watch.through_plan
+  assert not watch.update(True, 16., 1., 65., 0., 0., NO_LEAD, stopping=False, v_plan=GO_PLAN)

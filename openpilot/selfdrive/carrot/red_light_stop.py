@@ -57,6 +57,7 @@ class FlashWatch:
 
   def __init__(self):
     self.lit = self.dark = self.slow = 0
+    self.through = False
     self.planned = 0   # like lit, but going on over interruptions that do not count
     self.flashing = False
     self.last = None   # period and dark time of the last interruption, if it could be a flash
@@ -72,22 +73,30 @@ class FlashWatch:
     if self.flashing:
       self.planned = 0
 
-  def update(self, stops, v_plan):
+  def ignoring_flash(self):
+    return self.flashing and not self.steady and self.planned < STEADY_FRAMES
+
+  def update(self, stops, v_plan, *, active_stop=False):
     """v_plan is the unfiltered speed plan. Return whether the planned stop has to be ignored."""
+    rolling = v_plan[-1] > GO_MIN_SPEED and v_plan[-1] - v_plan[END_IDX] > GO_END_BRAKING * END_TIME
     if not stops:
       self.dark += 1
       if self.dark > FORGET_FRAMES:
         self.__init__()
-      return False
+      # The 10-frame average can still say "stop" on the dark half of a flash.
+      # Do not create a new target from old speed samples. A single interruption
+      # must not cancel braking already in progress.
+      self.through = rolling
+      return self.ignoring_flash() or (not active_stop and self.through)
+    self.through = False
+    self.slow = self.slow + 1 if rolling else 0
     if self.lit and self.dark >= SHORT_DARK_FRAMES:
       self.interrupted()
       self.lit = self.dark = 0
     self.planned += 1
     self.lit, self.dark = self.lit + 1 + (self.dark if self.lit else 0), 0
     self.steady |= self.lit >= STEADY_FRAMES
-    slows = v_plan[-1] > GO_MIN_SPEED and v_plan[-1] - v_plan[END_IDX] > GO_END_BRAKING * END_TIME
-    self.slow = self.slow + 1 if slows else 0
-    return self.slow >= GO_FRAMES or (self.flashing and not self.steady and self.planned < STEADY_FRAMES)
+    return self.slow >= GO_FRAMES or self.ignoring_flash()
 
 
 def distance_ratio(stop_x, ratio):
@@ -134,6 +143,7 @@ class RedLightWatch:
     self.holding = self.resumed = False
     self.flash = FlashWatch()
     self.said = False
+    self.through_plan = False
     self.beyond = 0.
 
   distance_ratio = staticmethod(distance_ratio)
@@ -147,9 +157,13 @@ class RedLightWatch:
     """Return whether the plan stops for a red light. stop_sign is the answer of check_model_stopping."""
     kph = v0 * CV.MS_TO_KPH
     self.beyond = beyond_plan(v_plan) if stopping and v_plan is not None and v_plan[-1] < v0 * 0.7 else 0.
-    if v_plan is not None and self.flash.update(v_plan[-1] < max(v0 * 0.7, 3.), v_plan) and v0 > MIN_SPEED:
-      self.frames, self.lead_goes_on = 0, False
-      return False
+    self.through_plan = False
+    if v_plan is not None:
+      ignore = self.flash.update(v_plan[-1] < max(v0 * 0.7, 3.), v_plan, active_stop=stopping)
+      self.through_plan = v0 > MIN_SPEED and self.flash.through
+      if ignore and v0 > MIN_SPEED:
+        self.frames, self.lead_goes_on = 0, False
+        return False
     slow, end = (1., max(v0 * FULL_STOP_RATIO, 3.)) if stopping else (MIN_SPEED, v0 * FULL_STOP_RATIO)
     stops = (slow < v0 < MAX_SPEED and v_end < end and abs(side) < MAX_SIDE_M
              and 0. < stop_x < np.interp(kph, SPEED_BP_KPH, RANGE_M))
@@ -178,7 +192,7 @@ class RedLightWatch:
     """Whether to say now that the car stops for a light. Braking does not wait for this."""
     if not stopping:
       self.said = False
-    elif red and not self.said and self.seen >= SAY_FRAMES:
+    elif red and not self.through_plan and not self.said and self.seen >= SAY_FRAMES:
       self.said = True
       return True
     return False
