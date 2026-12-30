@@ -5,6 +5,10 @@ import numpy as np
 
 from openpilot.common.constants import CV
 from openpilot.common.realtime import DT_MDL
+from openpilot.selfdrive.modeld.constants import ModelConstants
+
+END_IDX = 28               # the last 2.3 s of the plan
+END_TIME = ModelConstants.T_IDXS[-1] - ModelConstants.T_IDXS[END_IDX]
 
 CONFIRM_FRAMES = 6         # 0.3 s
 MIN_SPEED = 20 * CV.KPH_TO_MS
@@ -28,6 +32,57 @@ STOP_MARGIN_M = 2.0
 MIN_DISTANCE = 15.0
 JERK_BP, JERK = [1.2, 2.0], [1.0, 2.0]  # faster when the light was noticed late
 
+# A light that flashes, yellow or red. The model does not tell the colour, but its plan does tell what a driver would do there.
+GO_MIN_SPEED = 3.0         # a plan that still drives this fast after 10 s, and no longer brakes there, only slows down
+GO_END_BRAKING = -0.35
+GO_FRAMES = 3
+LIT_FRAMES = (4, 26)       # lit and dark time of a lamp that flashes 40 to 80 times a minute
+PERIOD_FRAMES = (14, 52)
+DARK_SHARE = 0.25          # a real red light is often lost too, but shorter and not evenly
+EVEN_FRAMES = 3
+SHORT_DARK_FRAMES = 4      # shorter ones are noise
+STEADY_FRAMES = 30         # longer than any flash: this is a red light, also if it gets lost later
+FORGET_FRAMES = 60
+SAY_FRAMES = 18            # "stopping" is said once the stop is certain
+
+
+class FlashWatch:
+  """A plan to stop that comes and goes with a flashing lamp, or that only slows down for the crossing, is not a red light."""
+
+  def __init__(self):
+    self.lit = self.dark = self.slow = 0
+    self.planned = 0   # like lit, but going on over interruptions that do not count
+    self.flashing = False
+    self.last = None   # period and dark time of the last interruption, if it could be a flash
+    self.steady = False
+
+  def interrupted(self):
+    """Two interruptions that could be a flash and are equally long mean that the light flashes."""
+    period = self.lit + self.dark
+    last, self.last = self.last, None
+    if LIT_FRAMES[0] <= self.lit <= LIT_FRAMES[1] and PERIOD_FRAMES[0] <= period <= PERIOD_FRAMES[1] and self.dark >= DARK_SHARE * period:
+      self.last = (period, self.dark)
+    self.flashing = None not in (last, self.last) and max(abs(period - last[0]), abs(self.dark - last[1])) <= EVEN_FRAMES
+    if self.flashing:
+      self.planned = 0
+
+  def update(self, stops, v_plan):
+    """v_plan is the unfiltered speed plan. Return whether the planned stop has to be ignored."""
+    if not stops:
+      self.dark += 1
+      if self.dark > FORGET_FRAMES:
+        self.__init__()
+      return False
+    if self.lit and self.dark >= SHORT_DARK_FRAMES:
+      self.interrupted()
+      self.lit = self.dark = 0
+    self.planned += 1
+    self.lit, self.dark = self.lit + 1 + (self.dark if self.lit else 0), 0
+    self.steady |= self.lit >= STEADY_FRAMES
+    slows = v_plan[-1] > GO_MIN_SPEED and v_plan[-1] - v_plan[END_IDX] > GO_END_BRAKING * END_TIME
+    self.slow = self.slow + 1 if slows else 0
+    return self.slow >= GO_FRAMES or (self.flashing and not self.steady and self.planned < STEADY_FRAMES)
+
 
 class RedLightWatch:
   """The model's plan to stop where check_model_stopping looks away: a lead that drives on through the light, 82-92 km/h,
@@ -39,10 +94,15 @@ class RedLightWatch:
     self.seen = self.lost = self.known = 0
     self.since_lost = SETTLE_FRAMES
     self.holding = self.resumed = False
+    self.flash = FlashWatch()
+    self.said = False
 
-  def update(self, stop_sign, v0, v_end, stop_x, side, a_ego, lead, stopping=False):
+  def update(self, stop_sign, v0, v_end, stop_x, side, a_ego, lead, stopping=False, v_plan=None):
     """Return whether the plan stops for a red light. stop_sign is the answer of check_model_stopping."""
     kph = v0 * CV.MS_TO_KPH
+    if v_plan is not None and self.flash.update(v_plan[-1] < max(v0 * 0.7, 3.), v_plan) and v0 > MIN_SPEED:
+      self.frames, self.lead_goes_on = 0, False
+      return False
     slow, end = (1., max(v0 * FULL_STOP_RATIO, 3.)) if stopping else (MIN_SPEED, v0 * FULL_STOP_RATIO)
     stops = (v0 > slow and kph < MAX_KPH and v_end < end and abs(side) < MAX_SIDE_M
              and 0. < stop_x < np.interp(kph, SPEED_BP_KPH, RANGE_M))
@@ -62,6 +122,15 @@ class RedLightWatch:
     if not stopping and a_ego < -1. and v0 * v0 / (2. * stop_x) < -a_ego + 0.3:
       return False
     return not lead.status or self.lead_goes_on
+
+  def say_stop(self, stopping, red):
+    """Whether to say now that the car stops for a light. Braking does not wait for this."""
+    if not stopping:
+      self.said = False
+    elif red and not self.said and self.seen >= SAY_FRAMES:
+      self.said = True
+      return True
+    return False
 
   def hold(self, stopping, red):
     """Keep the stop, and its last distance, while the model loses the light for a moment."""

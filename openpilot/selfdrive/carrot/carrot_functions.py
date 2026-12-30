@@ -387,7 +387,7 @@ class CarrotPlanner:
     else:
       stopSign = False
     if lead is not None:
-      stopSign = self.red_light.update(stopSign, v[0], model_v, model_x, y[-1], a_ego, lead, self.xState == XState.e2eStop)  # lfa2
+      stopSign = self.red_light.update(stopSign, v[0], model_v, model_x, y[-1], a_ego, lead, self.xState == XState.e2eStop, v)  # lfa2
 
     # self.stopSignCount = (
     #   self.stopSignCount + 1
@@ -616,6 +616,8 @@ class CarrotPlanner:
       self.trafficState = TrafficState.off
     elif self.red_light.hold(self.xState == XState.e2eStop, self.trafficState == TrafficState.red) and not suspended:
       stop_hold = True  # lfa2: also above 3 m/s, but not for longer than half a second
+    if self.red_light.say_stop(self.xState == XState.e2eStop, self.trafficState == TrafficState.red):  # lfa2
+      self.add_signal_event(EventName.trafficStopping)
 
     start_hold = False
     self.signal_observation_color = 0
@@ -737,7 +739,8 @@ class CarrotPlanner:
         self.xState = XState.lead
       else:
         if self.trafficState == TrafficState.green and not stop_hold:
-          self.add_signal_event(EventName.trafficSignGreen)
+          if self.red_light.said:  # lfa2
+            self.add_signal_event(EventName.trafficSignGreen)
           self.xState = XState.e2eCruise
         else:
           self.comfort_brake = min(mode_comfort_brake, self.comfortBrake * 0.9)
@@ -776,7 +779,6 @@ class CarrotPlanner:
       if lead_detected and not (self.trafficState == TrafficState.red and self.red_light.lead_goes_on):  # lfa2
         self.xState = XState.lead
       elif self.trafficState == TrafficState.red and is_traffic_stop_entry_allowed(carstate.steeringAngleDeg) and self.traffic_starting_count == 0:
-        self.add_signal_event(EventName.trafficStopping)
         self.xState = XState.e2eStop
         self.actual_stop_distance = stop_model_x_rl
       else:

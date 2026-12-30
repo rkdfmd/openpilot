@@ -9,7 +9,7 @@ from openpilot.cereal import car as car_msg, log
 from openpilot.common.realtime import DT_MDL
 from openpilot.selfdrive.carrot import carrot_functions as module
 from openpilot.selfdrive.carrot.carrot_functions import CarrotPlanner, TrafficState, XState
-from openpilot.selfdrive.carrot.red_light_stop import CONFIRM_FRAMES, GAP_FRAMES, KNOWN_MAX, SEEN_BP, SETTLE_FRAMES, EvenStop, RedLightWatch
+from openpilot.selfdrive.carrot.red_light_stop import CONFIRM_FRAMES, GAP_FRAMES, KNOWN_MAX, SEEN_BP, SETTLE_FRAMES, SAY_FRAMES, EvenStop, FlashWatch, RedLightWatch
 from openpilot.selfdrive.carrot.traffic_stop import TrafficStopModelLeadMatcher
 
 LONG, GAP = SEEN_BP[1], GAP_FRAMES[1]
@@ -153,6 +153,64 @@ def test_even_stop_leaves_a_far_stop_and_the_last_meters():
   assert EvenStop().apply(.3, 0., 10., 120.) == .3
   assert EvenStop().apply(.3, 0., 8., 14.) == .3
   assert EvenStop().apply(.3, 0., 8., float('nan')) == .3
+
+
+STOP_PLAN = np.interp(np.arange(33), [0, 24, 32], [16., 0., 0.])
+GO_PLAN = np.full(33, 16.)
+
+
+def flash(watch, lit, dark, times, plan=STOP_PLAN):
+  """Return for each lit time whether a stop was accepted in it."""
+  taken = []
+  for _ in range(times):
+    taken.append(any([not watch.update(True, plan) for _ in range(lit)]))
+    for _ in range(dark):
+      watch.update(False, GO_PLAN)
+  return taken
+
+
+@pytest.mark.parametrize("lit,dark", [(10, 10), (14, 6), (14, 14), (20, 8), (20, 20)])
+def test_a_flashing_light_is_ignored_after_two_flashes(lit, dark):
+  assert not any(flash(FlashWatch(), lit, dark, 12)[2:])
+
+
+def test_a_flashing_light_that_stays_on_is_a_red_light():
+  watch = FlashWatch()
+  flash(watch, 10, 10, 6)
+  assert [watch.update(True, STOP_PLAN) for _ in range(40)].index(False) < 30
+
+
+def test_a_steady_light_that_gets_lost_later_stays_a_red_light():
+  watch = FlashWatch()
+  assert flash(watch, 40, 10, 1) == [True]
+  assert all(flash(watch, 10, 10, 6))
+
+
+@pytest.mark.parametrize("dropouts", [((9, 5), (18, 3), (7, 6), (20, 4), (12, 2)), ((22, 7), (26, 9), (10, 5), (23, 6), (8, 12), (18, 10))])
+def test_uneven_dropouts_are_no_flashing(dropouts):
+  watch = FlashWatch()
+  for lit, dark in dropouts:
+    assert not any(watch.update(True, STOP_PLAN) for _ in range(lit))
+    for _ in range(dark):
+      watch.update(False, GO_PLAN)
+
+
+@pytest.mark.parametrize("end,ignored", [([9., 8.], False), ([8., 8.], True), ([7., 9.], True), ([2., 2.], False)])
+def test_a_plan_that_only_slows_down_is_no_stop(end, ignored):
+  watch = FlashWatch()
+  plan = np.interp(np.arange(33), [0, 28, 32], [16., *end])
+  assert [watch.update(True, plan) for _ in range(20)][-1] is ignored
+
+
+def test_the_stop_is_announced_once_and_only_when_certain():
+  watch = RedLightWatch()
+  said = []
+  for _ in range(SAY_FRAMES + 30):
+    watch.hold(True, True)
+    said.append(watch.say_stop(True, True))
+  assert said.index(True) == SAY_FRAMES - 1 and sum(said) == 1
+  watch.hold(False, False)
+  assert not watch.say_stop(False, False) and not watch.said
 
 
 class Messages(dict):

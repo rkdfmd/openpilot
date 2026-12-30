@@ -392,6 +392,12 @@ A red light is answered early as follows. There is no separate setting; this app
 - From 82 to 92 km/h it stops only if the model plans to lose more than half of the speed. There is no detection above 92 km/h.
 - Once detected, it slows at once and evenly by the amount needed to reach the stop line. It never weakens the existing braking.
 - A red light that was detected for at least 1.4 seconds is kept through dropouts of up to 0.5 seconds while slowing. After a longer dropout, the same stop continues if the light is detected again within about 1.5 seconds. A detection shorter than 1 second may be false and is released at once. After the light turns green it can take about 0.5 seconds longer to accelerate again.
+- If the stop plan comes and goes regularly, as at a flashing light, the vehicle does not stop until the plan lasts for at least 1.5 seconds. It can slow briefly during the first two flashes.
+- A plan that only slows down and then drives through the intersection does not count as a red light.
+- The stop announcement comes after about 0.9 seconds of detection. Braking does not wait for it.
+
+> [!WARNING]
+> Flashing yellow and flashing red cannot be told apart. Stop at a flashing red light yourself.
 
 This does not extend the distance at which the model recognizes a red light. If it first recognizes one close by, the vehicle can still brake hard or pass the stop line, so brake yourself.
 
