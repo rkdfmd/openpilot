@@ -19,6 +19,8 @@ from opendbc.car.hyundai.canfd_signals import SteeringRateSign, fresh_values, fr
 from opendbc.car.hyundai.lane_line_time import lane_line_time
 from opendbc.car.hyundai.vehicle_gps import VehicleGPS, register_vehicle_gps
 from opendbc.car.hyundai.paddles import Paddles, register_paddles  # lfa2
+from opendbc.car.hyundai.lane_ends import LaneEnds  # lfa2
+from opendbc.car.hyundai.radar_blocked import RadarBlocked  # lfa2
 from opendbc.car.hyundai.values import HyundaiFlags, CAR, DBC, Buttons, CarControllerParams, CAMERA_SCC_CAR, HyundaiExtFlags, \
                                        HyundaiSafetyFlags, EV_MODE_ACTIVE_VALUES, EV_MODE_STATUS_ADDR, EV_MODE_STATUS_DLC, EV_MODE_STATUS_MSG, \
                                        EV_MODE_STATUS_SIGNAL
@@ -587,6 +589,8 @@ class CarState(CarStateBase):
     self.paddle_button_prev = 0
     self.paddle_hold_frames = 0
     self.paddles = Paddles()  # lfa2
+    self.lane_ends = LaneEnds()  # lfa2
+    self.radar_blocked = RadarBlocked()  # lfa2
     self.canfdOemBrakeHoldLatched = False
     self.canfdAvhReleaseGraceFrames = 0
 
@@ -3212,6 +3216,9 @@ class CarState(CarStateBase):
     tbt_pending = self._update_vehicle_navi_tbt(cp, ret, link_class)
     self._update_vehicle_navi_curve_output(ret, link_class, frw_info, hda_fresh, now_ns=now_ns, tbt_pending=tbt_pending)
     self._update_vehicle_navi_junction_output(ret, link_class, frw_info, hda_fresh)
+    if getattr(self, "lane_ends", None) is not None:  # lfa2
+      self.lane_ends.update(cp, self.navi_segment_msg, self.navi_position_msg, self.totalDistance)
+      ret.vehicleNaviExitPoints = list(ret.vehicleNaviExitPoints) + self.lane_ends.points(self.totalDistance)
 
     self._sync_vehicle_navi_segment_road_class()
     segment_age = now_ns - self.vehicleNaviSegmentTimestamp
@@ -3567,6 +3574,8 @@ class CarState(CarStateBase):
     now = max(cp._last_update_nanos, cp_cam._last_update_nanos)
     if self.canfd_ev4_navi:
       ret.vehicleNaviCurrentLane, ret.vehicleNaviLaneCount = ev4_lane_position(cp_cam, now)
+    if self.CP.flags & HyundaiFlags.CANFD_CAMERA_SCC and self.CP.openpilotLongitudinalControl:  # lfa2
+      ret.stockSccLeadUnavailable = self.radar_blocked.update(cp_cam, now)
     lamp = fresh_values(cp, "BRAKE_LIGHT_412", 0x412, 8, now, 300_000_000)
     brake_light_412 = lamp is not None and lamp["STOP_LAMP"] == 1
     ret.brakeLights = ret.brakePressed or cp.vl["TCS"]["BrakeLight"] == 1 or brake_light_412 or ret.aEgo < -0.5

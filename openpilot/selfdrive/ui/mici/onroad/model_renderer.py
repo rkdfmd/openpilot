@@ -8,6 +8,7 @@ from openpilot.common.params import Params
 from openpilot.common.filter_simple import FirstOrderFilter
 from openpilot.selfdrive.locationd.calibrationd import HEIGHT_INIT
 from openpilot.selfdrive.ui.ui_state import ui_state, UIStatus
+from openpilot.selfdrive.ui.cluster_speed import cluster_ratio  # lfa2
 from openpilot.selfdrive.ui.vision_status import blindspot_source_packet, blindspot_sources
 from openpilot.selfdrive.ui.road_markings import lane_dash_segments, project_blindspot_barrier, blindspot_barrier_quads
 from openpilot.selfdrive.ui.mici.onroad import blend_colors
@@ -615,6 +616,7 @@ class ModelRenderer(Widget):
     if self._lane_lines[2].raw_points.shape[0] == 0:
       return
 
+    speed_ratio = cluster_ratio(ui_state.sm['carState'])  # lfa2: same units as our own speed on screen
     leads_groups = [
       radar_state.leadsLeft,
       radar_state.leadsRight,
@@ -665,7 +667,7 @@ class ModelRenderer(Widget):
           )
           continue
 
-        speed_val = v_sum * (3.6 if ui_state.is_metric else 2.2369363)
+        speed_val = v_sum * speed_ratio * (3.6 if ui_state.is_metric else 2.2369363)  # lfa2
         text = f"{speed_val:.0f}"
 
         font_size = 22

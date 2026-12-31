@@ -6,6 +6,7 @@ from opendbc.car.interfaces import MAX_CTRL_SPEED
 from opendbc.car.volkswagen.values import CarControllerParams as VWCarControllerParams
 from opendbc.car.hyundai.interface import ENABLE_BUTTONS as HYUNDAI_ENABLE_BUTTONS
 from opendbc.car.hyundai.carstate import PREV_BUTTON_SAMPLES as HYUNDAI_PREV_BUTTON_SAMPLES
+from opendbc.car.hyundai.values import HyundaiFlags  # lfa2
 
 from openpilot.selfdrive.selfdrived.events import Events, ET
 from openpilot.selfdrive.carrot.bluetooth.model import BLUETOOTH_CANCEL
@@ -234,6 +235,8 @@ class CarSpecificEvents:
       events.add(EventName.parkBrake)
     if CS.accFaulted:
       events.add(EventName.accFaulted)
+    if CS.stockSccLeadUnavailable and self.CP.brand == 'hyundai' and self.CP.flags & HyundaiFlags.CANFD:  # lfa2: radar blocked
+      events.add(EventName.radarTempUnavailable)
     if CS.steeringPressed:
       events.add(EventName.steerOverride)
     if CS.brakePressed and CS.standstill:

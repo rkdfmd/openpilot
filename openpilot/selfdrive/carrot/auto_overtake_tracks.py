@@ -49,7 +49,8 @@ def side_cars(points, path_x, path_y, v_ego, lead_d=None, lead_v=0.0):
     seen |= abs(offset) > RIGHT_MIN_M
     if not HUGGING_M < abs(offset) <= MAX_OFFSET_M:
       continue
-    if abs(d) > CLOSE_M and abs(v) < STATIONARY_MPS and not (STATIONARY_RANGE_M[0] <= d <= STATIONARY_RANGE_M[1] and
+    # Something that stands still: only well inside the lane, or a guardrail beside it would count as a car.
+    if abs(v) < STATIONARY_MPS and not ((abs(d) <= CLOSE_M or STATIONARY_RANGE_M[0] <= d <= STATIONARY_RANGE_M[1]) and
                                         STATIONARY_OFFSET_M[0] <= abs(offset) <= STATIONARY_OFFSET_M[1]):
       continue
     if v < ONCOMING_SPEED and (d > ONCOMING_RANGE_M or abs(offset) > ONCOMING_MAX_OFFSET_M):

@@ -189,6 +189,8 @@ class CarrotPlanner:
     self._stop_x_rl = None
     from openpilot.selfdrive.carrot.red_light_stop import RedLightWatch  # lfa2
     self.red_light = RedLightWatch()
+    from openpilot.selfdrive.carrot.signal_voice import SignalVoice  # lfa2
+    self.signal_voice = SignalVoice()
     self._traffic_stop_model_lead_matcher = TrafficStopModelLeadMatcher()
     self.trafficStopModelLeadOffset = 0.0
     self.last_event_time = 0.0
@@ -513,6 +515,34 @@ class CarrotPlanner:
     if self._stop_notice_frames:
       self.events.add(EventName.trafficStopping)
       self._stop_notice_frames -= 1
+
+  def _announce_behind_lead(self, sm, v_end, suspended):  # lfa2
+    """The same two sentences with a car ahead. Changes no control."""
+    from openpilot.selfdrive.carrot.signal_voice import LEAD_STOPPED
+    voice, now = getattr(self, "signal_voice", None), time.monotonic()
+    if voice is None:
+      return
+    ss, carstate, lead = sm['selfdriveState'], sm['carState'], sm['radarState'].leadOne
+    if suspended or not getattr(ss, "active", False) or self.trafficLightDetectMode == 0 or self.myDrivingMode == DrivingMode.High:
+      voice.reset()
+      return
+    held = (self.soft_hold_active > 0 or self.user_stop_distance >= 0 or self.carrot_stay_stop or carstate.brakePressed
+            or self.xState == XState.e2eStopped)
+    names = self.events.names
+    stop, go = voice.update(
+      now, carstate.vEgo, self.trafficState == TrafficState.red and not self.red_light.through_plan, self.trafficState == TrafficState.green,
+      held=held, audible=ss.alertSound == "none", own_stop=self.xState == XState.e2eStop,
+      stops_behind_lead=bool(lead.status and lead.vLead < LEAD_STOPPED and v_end < LEAD_STOPPED),
+      stop_spoken=EventName.trafficStopping in names, go_spoken=EventName.trafficSignGreen in names)
+    if stop:
+      self._last_stop_notice, self.last_event_time = now, time.time()
+      self._stop_notice_repeat = 3
+    if getattr(self, "_stop_notice_repeat", 0) > 0:
+      self._stop_notice_repeat -= 1
+      if EventName.trafficStopping not in names:
+        self.events.add(EventName.trafficStopping)
+    if go and EventName.trafficSignGreen not in names:
+      self.events.add(EventName.trafficSignGreen)
 
   def _update_driving_mode(self, sm):
     self.drivingModeDetector.update_data(
@@ -907,6 +937,7 @@ class CarrotPlanner:
     stopping = self.xState == XState.e2eStop and self.user_stop_distance < 0 and not suspended
     lead_blocks = lead_detected and not (self.red_light.lead_goes_on or radarstate.leadOne.dRel >= stop_model_x_raw + 2.)
     self._announce_stop(sm['selfdriveState'], stopping, lead_blocks)
+    self._announce_behind_lead(sm, v[-1], suspended)  # lfa2
     #return v_cruise, stop_dist, mode
 
     return v_cruise_kph

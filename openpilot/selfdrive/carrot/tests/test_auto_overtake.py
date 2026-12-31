@@ -132,7 +132,7 @@ def test_requires_motorway_speed_and_slow_lead():
     {"left_leads": ((60.0, -2.0),)},  # left lane equally slow ahead
     {"left_leads": ((80.0, 1.0),)},   # faster than the lead, but still well below the set speed
     {"left_leads": ((28.0, 1.5),)},   # about one second ahead
-    {"left_leads": ((70.0, 8.0),)},   # faster than us, but the lane is not empty
+    {"left_leads": ((30.0, 8.0),)},   # faster than us, but there is no room behind it yet
     {"bsd_ok": False},                # no fresh blind-spot message
     {"side_radar": False},            # nothing could show a car in the left lane
     {"left_leads": ((10.0, 5.0),)},   # too close in the left lane
@@ -141,6 +141,28 @@ def test_requires_motorway_speed_and_slow_lead():
     ao = make()
     out, _, _ = run(ao, eligible(**kw), 10.0)
     assert out.lane == "NONE", kw
+
+
+@pytest.mark.parametrize("other_kph, side", [(82.0, None), (86.0, None), (90.0, "LEFT"), (105.0, "LEFT")])
+def test_next_lane_only_has_to_be_clearly_faster_than_the_car_ahead(other_kph, side):
+  """The driver: set 100, held up at 80, and the cars in the next lane drive 90: that is worth it."""
+  ao = make()
+  inp = eligible(v_ego=80 * KPH, lead_v=80 * KPH, lead_d=35.0, left_leads=((60.0, (other_kph - 80) * KPH),))
+  out, _, _ = run(ao, inp, 6.0)
+  assert out.lane == (side or "NONE")
+  if side is None:
+    assert ao.block_reason == "왼쪽차로느림"
+
+
+def test_speed_between_two_limits_does_not_switch_the_indicator_off():
+  ao = make()
+  inp = eligible(v_ego=80 * KPH, lead_v=80 * KPH, lead_d=35.0, left_leads=((60.0, 9 * KPH),))
+  _, _, inp = run(ao, inp, 5.2)
+  _, _, inp = run(ao, replace(inp, lc_state=LC_PRE, lc_dir="left"), 0.5)
+  out, _, inp = run(ao, replace(inp, left_leads=((55.0, 6 * KPH),)), 0.5)
+  assert out.lane == "LEFT"
+  out, _, _ = run(ao, replace(inp, left_leads=((55.0, 3 * KPH),)), 0.5)
+  assert out.lane != "LEFT"
 
 
 def test_condition_must_hold_for_the_whole_sustain_time():
@@ -547,7 +569,7 @@ def test_clearly_slower_car_is_passed_from_far_away(lead_kph, nearest, farthest)
   (94.0, {"v_cruise_kph": 100.0}),  # 97 km/h at that set speed: nothing to gain
   (94.0, {"limit_kph": 100.0}),
   (30.0, {}),                       # a jam or an obstacle
-  (85.0, {"left_leads": ((90.0, 2.0),)}),
+  (85.0, {"left_leads": ((30.0, 2.0),)}),
   (85.0, {"exit_near": True}),
 ])
 def test_no_early_pass(lead_kph, kw):

@@ -82,14 +82,14 @@ class RightLane:
   while ago, often where nothing had been to the right of us before. A shoulder lane may go on for long, but nobody uses
   it while it is closed. Remembered per lane, so that a pass on the left does not start it all over again.
   """
-  SEEN_M = 3000.0   # driven beside it: longer than most of them
+  SEEN_M = 1500.0   # driven beside it: longer than most of them
   ADDED_M = 10000.0 # the same for a lane that began beside us: climbing lanes
-  AGAIN_M = 1500.0  # a known lane that stayed in view beside a solid line (bridge, tunnel, junction): longer than an exit
+  AGAIN_M = 800.0   # a known lane that stayed in view beside a solid line (bridge, tunnel, junction): longer than an exit
   ABSENT_S = 2.0    # neither a lane nor a car to be seen beyond the solid line
   GAP_S = 2.0       # a worn line or a single wrong reading
   AWAY_S = 60.0     # in another lane this long: the road may have changed
-  USED_S = 5.0
-  UNUSED_S = 300.0  # nobody there for this long: it may be closed by now
+  USED_S = 3.0
+  UNUSED_S = 600.0  # nobody there for this long: it may be closed by now
 
   def __init__(self):
     self.lanes = {}               # 0: the lane beside us where we began, +1: one further to the right
@@ -103,6 +103,18 @@ class RightLane:
     """Metres still to drive beside it until it counts as a lane of the road."""
     lane = self.lanes.get(self.index, _Lane())
     return max(0.0, (lane.need or self.SEEN_M) - lane.metres)
+
+  def _own_lane(self, now, elapsed, v_ego, moving):
+    """The lane that we drive in is a lane of the road as well: remember it for the time after a move to the left."""
+    if moving or not (0.0 < elapsed < 0.5 and math.isfinite(v_ego)):
+      return
+    lane = self.lanes.get(self.index - 1)
+    if lane is None or now - lane.seen > self.AWAY_S:
+      lane = self.lanes[self.index - 1] = _Lane(need=self.SEEN_M)
+    lane.seen = lane.used_at = now
+    lane.metres += max(0.0, v_ego) * elapsed
+    lane.known |= lane.metres >= lane.need
+    lane.used += elapsed
 
   @property
   def in_use(self):
@@ -118,6 +130,7 @@ class RightLane:
       self.arrived = now
     if step or lost or changing:
       self.absent_since, self.absent = None, False
+    self._own_lane(now, elapsed, v_ego, changing or lost)
     if not dashed:
       if visible or traffic or changing:  # a truck may hide the outer line
         self.absent_since = None

@@ -53,8 +53,35 @@ def test_sensor_failure_inhibits_or_restores_boost(bad, raised):
   inp = replace(inp, lead_status=False, right_leads=((30., -3.),))
   if raised:
     inp = ao.boost(planner, inp)
-  _, boosts, _ = ao.run(planner, replace(inp, **{bad: False}), 1.)
+  _, boosts, inp = ao.run(planner, replace(inp, **{bad: False}), 1.4)
   assert boosts == ([0] if raised else [])
+  _, boosts, _ = ao.run(planner, replace(inp, **{bad: True}, v_cruise_kph=100.), 3.)
+  assert boosts == [10]  # and again once the sensors are back
+
+
+@pytest.mark.parametrize('bad', ['radar_ok', 'bsd_ok'])
+def test_a_few_bad_frames_keep_the_boost(bad):
+  planner = ao.make()
+  _, inp = ao.complete_change(planner, ao.start_overtake(planner), 'left')
+  inp = ao.boost(planner, replace(inp, lead_status=False, right_leads=((30., -3.),)))
+  for _ in range(5):
+    _, boosts, inp = ao.run(planner, replace(inp, **{bad: False}), .4)
+    assert boosts == []
+    _, boosts, inp = ao.run(planner, replace(inp, **{bad: True}), .4)
+    assert boosts == []
+
+
+@pytest.mark.parametrize('at_start', [True, False])
+def test_boost_comes_back_behind_a_camera_zone(at_start):
+  planner = ao.make()
+  _, inp = ao.complete_change(planner, ao.start_overtake(planner), 'left')
+  inp = replace(inp, lead_status=False, right_leads=((30., -3.),))
+  if not at_start:
+    inp = ao.boost(planner, inp)
+  _, boosts, inp = ao.run(planner, replace(inp, enforcement=True), 3.)
+  assert boosts == ([] if at_start else [0]) and planner.speed_note == '·단속구간'
+  _, boosts, _ = ao.run(planner, replace(inp, enforcement=False, v_cruise_kph=100.), 3.)
+  assert boosts == [10]
 
 
 @pytest.mark.parametrize('command', ['LEFT', 'RIGHT', 'RIGHT_NOW'])

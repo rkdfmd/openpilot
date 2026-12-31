@@ -505,3 +505,25 @@ def test_single_through_prediction_does_not_cancel_active_stop():
   assert watch.update(True, 16., 1., 65., 0., 0., NO_LEAD, stopping=True, v_plan=GO_PLAN)
   assert watch.through_plan
   assert not watch.update(True, 16., 1., 65., 0., 0., NO_LEAD, stopping=False, v_plan=GO_PLAN)
+
+
+def test_both_sentences_with_a_car_ahead(planner, monkeypatch):
+  clock = NS(now=100.)
+  monkeypatch.setattr(module, "time", NS(time=lambda: clock.now, monotonic=lambda: clock.now))
+  heard = []
+
+  def drive(seconds, **kw):
+    for _ in range(int(seconds / .05)):
+      clock.now += .05
+      p = planner(**kw)
+      heard.extend(n for n in p.events.names if n in (module.EventName.trafficStopping, module.EventName.trafficSignGreen))
+    return p
+  standing = car(d_rel=25., v_lead=0., a_lead=0.)
+  drive(3., lead=car(d_rel=40., v_lead=14.), red=False, v_ego=14.)
+  p = drive(2., lead=standing, distance=20., v_ego=7., trajectory=([float(x) for x in np.linspace(0., 20., 33)], [float(v) for v in np.linspace(7., 0., 33)]))
+  assert p.xState == XState.lead and heard and set(heard) == {module.EventName.trafficStopping}
+  heard.clear()
+  drive(6., lead=car(d_rel=5., v_lead=0., a_lead=0.), distance=1., v_ego=0.)
+  assert not heard
+  drive(2., lead=car(d_rel=7., v_lead=3., a_lead=1.), red=False, v_ego=1.5)
+  assert set(heard) == {module.EventName.trafficSignGreen} and len(heard) <= 3

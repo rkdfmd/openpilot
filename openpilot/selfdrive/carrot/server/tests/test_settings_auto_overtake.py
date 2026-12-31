@@ -42,7 +42,7 @@ def test_auto_overtake_is_opt_in_with_detail_settings(settings, params):
   assert right["detail_parent"] == "AutoOvertake" and right["group"] == master["group"]
   assert '{"AutoOvertakeRightFirst", {PERSISTENT, BOOL, "1"}}' in params_keys
   for key in ("descr", "edescr", "cdescr"):
-    assert "3" in right[key].splitlines()[3] and "10" in right[key].splitlines()[3] and len(right[key].splitlines()) == 5
+    assert "1.5" in right[key].splitlines()[3] and "10" in right[key].splitlines()[3] and len(right[key].splitlines()) == 6
     assert [line.split(": ", 1)[0] for line in by_name["AutoOvertakeEnforcement"][key].splitlines()] == ["0", "1", "2"]
   # Yellow, solid and unknown lines never start a pass.
   assert all(term in master["descr"] for term in ("노란선", "실선", "60km/h"))

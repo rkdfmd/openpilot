@@ -265,7 +265,9 @@ def test_sensor_loss_restores_and_does_not_replay_boost(drive, signal, extra):
   drive.command("BOOST", extra)
   assert drive.set_kph == OWN + extra
   setattr(drive.cs, signal, False)
-  drive.frame()
+  drive.run(1.)
+  assert drive.set_kph == OWN + extra  # carrot_serv decides first, and a few bad frames are normal
+  drive.run(1.)
   assert drive.set_kph == OWN
   drive.command("BOOST", extra)
   assert drive.set_kph == OWN

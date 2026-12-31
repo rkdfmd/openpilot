@@ -2,6 +2,12 @@
 
 [한국어](../ko/radar.md)
 
+## When snow or ice covers the radar
+
+On Hyundai, Kia and Genesis CAN-FD cars with camera SCC and openpilot longitudinal control, `Radar Temporarily Unavailable` is shown with a warning sound as soon as the car has reported a blocked front radar or an unavailable SCC for 0.5 s. Cruise is switched off about 3 s later and cannot be engaged again until the radar has worked for 5 s. Steering may stay on if always-on steering is enabled.
+
+Without the radar, the distance and speed of the car ahead are only estimated by the camera, so that car can be noticed late and braked for hard at close range. **When the warning appears, be ready to brake and drive yourself.** Remove snow and ice in front of the radar before using it again. A partly covered radar that the car does not report cannot be noticed, so do not use cruise in snow or heavy rain.
+
 ## RAV4 2022 radar-info mode 3
 
 On the standard Konik driving screen in versions with the ARS receiver, `ShowRadarInfo=3`

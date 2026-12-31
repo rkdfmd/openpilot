@@ -14,6 +14,7 @@ from openpilot.selfdrive.carrot.auto_overtake import (
 )
 from openpilot.selfdrive.carrot.auto_overtake_button import OVERTAKE_ACTIVE_PARAM
 from openpilot.selfdrive.carrot.auto_overtake_tracks import ONCOMING_SPEED, side_cars
+from openpilot.selfdrive.carrot.auto_overtake_road import RightLaneAhead
 from openpilot.selfdrive.carrot.lane_guide_serv import LaneGuideServMixin
 from openpilot.selfdrive.carrot.signal_road_policy import navi_motorway
 from openpilot.selfdrive.controls.lib.desire_lib.side_guard import sensor_fault, side_warning
@@ -151,6 +152,7 @@ class AutoOvertakeServMixin(LaneGuideServMixin):
     if guiding:
       # A change that the route needs comes first: no new pass, like close to an exit.
       inp.exit_near |= self.update_lane_guide(sm, inp, now, highway)
+    self._look_at_the_right_lane(sm, CS, now, inp)
     out = ao.update(inp)
     lane = self.lane_guide_request(inp, ao) if guiding else out.lane
     effective = self.carrotArg if self.carrotCmd == "OVERTAKE" else "NONE"
@@ -166,12 +168,23 @@ class AutoOvertakeServMixin(LaneGuideServMixin):
       if out.status == "idle":
         self.show_lane_guide(now, said)
 
+  def _look_at_the_right_lane(self, sm, CS, now, inp):
+    if not hasattr(self, "right_lane_ahead"):
+      self.right_lane_ahead = RightLaneAhead()
+    ego = getattr(self, "lane_guide_ego", None)
+    try:
+      road = self.right_lane_ahead.update(now, CS.vehicleNaviExitPoints, sm['modelV2'], getattr(self, "lane_guide_points", ()),
+                                          getattr(self, "lane_guide_driven", 0.0), ego.right.low if ego is not None else 0)
+      inp.right_end_m, inp.home_end_m = road.end_m, road.home_end_m
+    except (AttributeError, IndexError, KeyError, TypeError, ValueError):
+      pass  # no more than advice: the other checks of the right lane remain
+
   def _show_overtake(self, ao, out, now):
     if now - self.overtake_switch_time < SWITCH_SHOW_S:
       self.debugText += f" 자동추월:{'켜짐' if ao.switched_on else '꺼짐'}"
     elif out.status == "pass" and ao.return_reason is not None:
       waiting = "추월중" if ao.return_reason.startswith("느린차") else "복귀대기"
-      self.debugText += f" {waiting}:{ao.return_reason}" if ao.return_reason else " 복귀준비"
+      self.debugText += f" {waiting}:{ao.return_reason}{ao.speed_note}" if ao.return_reason else " 복귀준비"
     elif out.status != "idle":
       self.debugText += f" OT:{out.status}"
     elif now < ao.ended_until and ao.ended_reason:

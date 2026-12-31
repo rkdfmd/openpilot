@@ -6,6 +6,7 @@ or a lost command leaves the raised speed behind. When carrot_serv restored it w
 braking during a pass still resumed at the raised speed.
 """
 BOOST_MAX_FRAMES = 13000   # 130 s; carrot_serv ends a boost after 120 s at the latest
+FAULT_FRAMES = 150         # carrot_serv ends it after 1 s without sensors; a single odd frame must not
 BRAKED_FRAMES = 1000       # for 10 s after braking, a speed above the driver's own one still comes from the boost
 ENGAGED_AGAIN_FRAMES = 20  # carControl follows the brake a few frames later
 SAME_KPH = 0.5
@@ -17,6 +18,7 @@ class PassBoostMixin:
   pass_raised_kph = 0.0    # the raised set speed, 0 = none
   pass_own_kph = 0.0       # the driver's own one, also kept for a while after braking ended the boost
   pass_frames = 0
+  pass_fault_frames = 0
 
   def _pass_boost(self, CS, CC):
     """Once per frame, after the set speed of this frame is known."""
@@ -26,7 +28,8 @@ class PassBoostMixin:
     self.pass_frames += 1
     engaged = CC.enabled and not CS.brakePressed
     aborted = self.carrot_cmd == "OVERTAKE" and self.carrot_arg == "ABORT"
-    sensors_ok = CS.canValid and CS.tbtRearInputsAvailable
+    self.pass_fault_frames = 0 if CS.canValid and CS.tbtRearInputsAvailable else self.pass_fault_frames + 1
+    sensors_ok = self.pass_fault_frames < FAULT_FRAMES
     speed = self.v_cruise_kph
 
     if self.pass_raised_kph and abs(speed - self.pass_raised_kph) > SAME_KPH:

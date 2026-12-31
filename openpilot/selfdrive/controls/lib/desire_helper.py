@@ -364,7 +364,7 @@ class DesireHelper(AutoOvertakeDesireMixin):
     return lane + 1 >= count if side == 2 else lane - 1 <= 1
 
   def _earlier_exit(self, cs, nav):
-    if not getattr(cs, "vehicleNaviExitPoints", None) or nav.atcType not in ("fork right prepare", "fork left prepare", "fork right", "fork left"):
+    if not [p for p in getattr(cs, "vehicleNaviExitPoints", None) or [] if p.source < 3] or nav.atcType not in ("fork right prepare", "fork left prepare", "fork right", "fork left"):
       return False
     if not self._controlled_access_road(cs):
       return False

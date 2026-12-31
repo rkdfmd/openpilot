@@ -4,7 +4,7 @@
 use core::fmt::Write;
 
 use arrayvec::{ArrayString, ArrayVec};
-use model::{Lead, RadarTarget};
+use model::{Car, Lead, RadarTarget};
 use scene::{Painter, Point, Rgba};
 
 use super::RoadScene;
@@ -29,6 +29,13 @@ fn is_still(target: &RadarTarget, t: &Tokens) -> bool {
     target.speed.hypot(target.lateral_speed) <= t.still_speed
 }
 
+/// lfa2: 화면의 내 속도는 계기판 속도라 실제보다 조금 높다. 주변 차도 같은 기준으로 적는다. `ui/cluster_speed.py`
+fn cluster_ratio(car: &Car) -> f32 {
+    let ratio = car.speed_kph / (car.v_ego_mps * 3.6);
+    let known = car.v_ego_mps >= 5.0 && car.speed_kph > 0.0 && ratio.is_finite();
+    if known { ratio.clamp(0.9, 1.1) } else { 1.0 }
+}
+
 /// 앞차 박스가 이미 감싼 차.
 fn is_lead(target: &RadarTarget, lead: Option<&Lead>) -> bool {
     lead.is_some_and(|lead| {
@@ -49,7 +56,7 @@ pub fn resolve(ui: &Ui<'_>, target: &RadarTarget) -> Option<Mark> {
         return None;
     }
     let oncoming = target.speed < 0.0;
-    let speed = round(ui.speed(target.speed * 3.6).abs());
+    let speed = round(ui.speed(target.speed * 3.6 * cluster_ratio(&ui.now.car)).abs());
     let sign = if oncoming && speed > 0 { "-" } else { "" };
     let (mut text, mut distance) = (ArrayString::new(), ArrayString::new());
     let _ = if still { write!(text, "*") } else { write!(text, "{sign}{speed}") };
@@ -150,6 +157,24 @@ mod tests {
         assert_eq!(text(Device::C3, 3, RadarTarget { distance: 58.0, lateral: 0.5, ..CAR }), None);
         assert_eq!(text(Device::C3, 3, RadarTarget { distance: 111.0, ..CAR }), None);
         assert_eq!(text(Device::C3, 3, RadarTarget { distance: 2.0, ..CAR }), None);
+    }
+
+    #[test]
+    fn speeds_are_shown_like_our_own_on_the_cluster() {
+        let fonts = fonts();
+        let shown = |v_ego_mps: f32, speed_kph: f32, speed: f32| {
+            let mut now = UiSnapshot::default();
+            now.settings.show_radar_info = 1;
+            (now.car.v_ego_mps, now.car.speed_kph) = (v_ego_mps, speed_kph);
+            resolve(&ui(&now, Device::C3, 0.0, &fonts), &RadarTarget { speed, ..CAR })
+                .unwrap()
+                .speed
+                .to_string()
+        };
+        assert_eq!(shown(97.0 / 3.6, 100.0, 97.0 / 3.6), "100");
+        assert_eq!(shown(97.0 / 3.6, 100.0, 78.0 / 3.6), "80");
+        assert_eq!(shown(97.0 / 3.6, 0.0, 78.0 / 3.6), "78");
+        assert_eq!(shown(3.0, 13.0, 36.0 / 3.6), "36");
     }
 
     #[test]
