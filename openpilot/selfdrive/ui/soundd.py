@@ -288,10 +288,10 @@ class Soundd:
 
   def update_carrot_alert(self, sm, new_alert):
     if new_alert == AudibleAlert.none:
-      # The event lasts 0.2s, but the spoken lane announcement is longer.
+      # A short or replaced event can end before its spoken sentence.
       # Let it finish once before navigation countdown replaces it. Real
       # selfdrive alerts still interrupt immediately through the normal path.
-      if (self.current_alert == AudibleAlert.laneChange and self.current_alert in self.loaded_sounds and
+      if (self.current_alert in (AudibleAlert.laneChange, AudibleAlert.stopping) and self.current_alert in self.loaded_sounds and
           self.current_sound_frame < len(self.loaded_sounds[self.current_alert])):
         return new_alert
       count_down = sm['carrotMan'].leftSec

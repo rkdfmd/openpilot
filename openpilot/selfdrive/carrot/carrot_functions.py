@@ -192,6 +192,8 @@ class CarrotPlanner:
     self._traffic_stop_model_lead_matcher = TrafficStopModelLeadMatcher()
     self.trafficStopModelLeadOffset = 0.0
     self.last_event_time = 0.0
+    self._last_stop_notice = -float("inf")
+    self._stop_notice_frames = 0
     self.vehicle_navi_junction_assist = False
     self.vehicle_navi_junction_accel_limited = False
 
@@ -485,13 +487,32 @@ class CarrotPlanner:
     return False
 
   def add_signal_event(self, event_name, *, immediate=False):
-    # A lead at any distance mutes signal notices, independently of control.
+    # Generic signal prompts stay muted behind a lead. A confirmed stop has its own gate below.
     if self.signal_lead_present:
       return False
     if immediate:
       self.events.add(event_name)
       return True
     return self.add_event(event_name)
+
+  def _announce_stop(self, ss, stopping, lead_blocks):
+    """Publish a confirmed signal stop only while the warning can be heard."""
+    red = self.trafficState == TrafficState.red and not self.red_light.through_plan
+    # An inactive state drops ET.WARNING. Do not mark the notice as spoken
+    # while inactive or while a different audible warning has priority.
+    ready = stopping and red and not lead_blocks and getattr(ss, "active", False) and ss.alertSound == "none"
+    if not ready:
+      self._stop_notice_frames = 0
+      self.red_light.say_stop(stopping, False)
+      return
+    now = time.monotonic()
+    if self.red_light.say_stop(stopping, now - self._last_stop_notice >= 5.):
+      self._last_stop_notice = now
+      self.last_event_time = time.time()
+      self._stop_notice_frames = 3  # tolerate two lost plans, never queue a stale sentence
+    if self._stop_notice_frames:
+      self.events.add(EventName.trafficStopping)
+      self._stop_notice_frames -= 1
 
   def _update_driving_mode(self, sm):
     self.drivingModeDetector.update_data(
@@ -881,11 +902,11 @@ class CarrotPlanner:
         self.add_signal_event(EventName.trafficSignChanged, immediate=True)
       if self._prepare_runtime is not None:
         self._prepare_runtime.record_prepare(self.prepare_decision)
-    # lfa2: only announce a confirmed model stop that survived driver and lead arbitration.
-    # Muting or cooldown may end while this same stop is still active.
+    # lfa2: the model can own a red-light stop even with a vehicle continuing
+    # through the light or already beyond the stop point. Never announce lead following.
     stopping = self.xState == XState.e2eStop and self.user_stop_distance < 0 and not suspended
-    if self.red_light.say_stop(stopping, self.trafficState == TrafficState.red):
-      self.red_light.said = self.add_signal_event(EventName.trafficStopping)
+    lead_blocks = lead_detected and not (self.red_light.lead_goes_on or radarstate.leadOne.dRel >= stop_model_x_raw + 2.)
+    self._announce_stop(sm['selfdriveState'], stopping, lead_blocks)
     #return v_cruise, stop_dist, mode
 
     return v_cruise_kph

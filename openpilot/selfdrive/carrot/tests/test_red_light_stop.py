@@ -252,7 +252,7 @@ def planner(monkeypatch):
   carrot = CarrotPlanner()
   carrot._traffic_stop_model_lead_matcher = TrafficStopModelLeadMatcher()
 
-  def step(lead=NO_LEAD, red=True, v_ego=16.7, distance=100., trajectory=None):
+  def step(lead=NO_LEAD, red=True, v_ego=16.7, distance=100., trajectory=None, active=True, sound="none"):
     end = (2., distance) if red else (16.7, 167.)
     times = np.linspace(0., 1., 33)
     cs = car_msg.CarState.new_message(vEgo=v_ego, vEgoCluster=v_ego, vCluRatio=1.)
@@ -266,7 +266,7 @@ def planner(monkeypatch):
     radar = log.RadarState.new_message()
     if lead.status:
       radar.leadOne = {'status': True, 'radar': True, 'radarTrackId': 1, 'dRel': lead.dRel, 'vLead': lead.vLead, 'aLeadK': lead.aLeadK}
-    carrot.update(Messages(carState=cs, modelV2=model, radarState=radar, selfdriveState=log.SelfdriveState.new_message(),
+    carrot.update(Messages(carState=cs, modelV2=model, radarState=radar, selfdriveState=log.SelfdriveState.new_message(active=active, alertSound=sound),
                            carControl=car_msg.CarControl.new_message()), 60., 'acc')
     return carrot
   return step
@@ -349,26 +349,53 @@ def test_distance_filter_uses_current_plan_extension(planner):
   assert samples == pytest.approx([167. * 31 / 32], abs=.001)
 
 
-def test_notice_waits_for_passing_lead_then_plays_once(planner):
-  for _ in range(38):
-    p = planner(car())
-    assert module.EventName.trafficStopping not in p.events.names
-  assert p.xState == XState.e2eStop and not p.red_light.said
-  assert module.EventName.trafficStopping in planner().events.names
+@pytest.mark.parametrize("lead", [NO_LEAD, car(), car(d_rel=135.)])
+def test_confirmed_stop_notice_does_not_wait_for_through_traffic(planner, lead):
+  for _ in range(60):
+    p = planner(lead)
+    if module.EventName.trafficStopping in p.events.names:
+      break
+  assert p.xState == XState.e2eStop and module.EventName.trafficStopping in p.events.names
+  assert module.EventName.trafficStopping not in planner(lead, sound="stopping").events.names
   assert not any(module.EventName.trafficStopping in planner().events.names for _ in range(40))
 
 
-def test_notice_retries_after_shared_cooldown(planner, monkeypatch):
+def test_notice_is_independent_of_an_unrelated_cooldown(planner, monkeypatch):
+  monkeypatch.setattr(module, "time", NS(time=lambda: 100., monotonic=lambda: 100.))
+  p = planner()
+  p.last_event_time = 99.
+  assert any(module.EventName.trafficStopping in planner().events.names for _ in range(26))
+
+
+@pytest.mark.parametrize("blocked", [dict(active=False), dict(sound="warningImmediate")])
+def test_notice_not_consumed_while_warning_cannot_play(planner, blocked):
+  for _ in range(40):
+    assert module.EventName.trafficStopping not in planner(**blocked).events.names
+  assert module.EventName.trafficStopping in planner().events.names
+
+
+def test_braking_lead_does_not_announce_a_light(planner):
+  for _ in range(60):
+    p = planner(car(v_lead=4., a_lead=-1.5))
+    assert p.xState == XState.lead and module.EventName.trafficStopping not in p.events.names
+
+
+def test_repeat_stop_still_has_its_own_cooldown(planner, monkeypatch):
   clock = NS(now=100.)
   monkeypatch.setattr(module, "time", NS(time=lambda: clock.now, monotonic=lambda: clock.now))
-  p = planner()
-  p.last_event_time = clock.now
-  for _ in range(30):
+  assert any(module.EventName.trafficStopping in planner().events.names for _ in range(30))
+  for _ in range(40):
+    planner(red=False)
+  clock.now += 4.
+  for _ in range(35):
     assert module.EventName.trafficStopping not in planner().events.names
-  clock.now += 5.1
+  clock.now += 1.1
   assert module.EventName.trafficStopping in planner().events.names
-  clock.now += 6.
-  assert module.EventName.trafficStopping not in planner().events.names
+
+
+def test_stop_event_delivery_window_is_bounded(planner):
+  frames = [i for i in range(90) if module.EventName.trafficStopping in planner().events.names]
+  assert frames == list(range(frames[0], frames[0] + 3))
 
 
 @pytest.mark.parametrize('speed', [40., 60., 75., 80., 85., 90., 91.])
@@ -412,11 +439,11 @@ def test_early_stop_precedes_notice(planner, kph, distance):
   assert module.EventName.trafficStopping in step().events.names
 
 
-def test_muted_stop_cancelled_before_lead_clears(planner):
+def test_muted_stop_cancelled_before_warning_clears(planner):
   for _ in range(38):
-    planner(car())
+    planner(car(), sound="warningImmediate")
   for _ in range(25):
-    planner(car(), red=False)
+    planner(car(), red=False, sound="warningImmediate")
   for _ in range(10):
     assert module.EventName.trafficStopping not in planner(red=False).events.names
 

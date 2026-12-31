@@ -177,31 +177,33 @@ class TestSoundd:
     assert soundd.current_alert == AudibleAlert.none
     assert soundd.current_sound_frame == 0
 
-  def test_navigation_countdown_waits_for_lane_sentence_but_uses_latest_count(self):
+  @pytest.mark.parametrize("spoken", [AudibleAlert.laneChange, AudibleAlert.stopping])
+  def test_navigation_countdown_waits_for_sentence_but_uses_latest_count(self, spoken):
     soundd = Soundd.__new__(Soundd)
-    soundd.current_alert = AudibleAlert.laneChange
-    soundd.current_alert_type = 'audioLaneChange/warning'
+    soundd.current_alert = spoken
+    soundd.current_alert_type = 'trafficStopping/warning' if spoken == AudibleAlert.stopping else 'audioLaneChange/warning'
     soundd.current_sound_frame = 0
     soundd.current_volume = 1.
     soundd.carrot_count_down = 100
     samples = np.ones(100, dtype=np.float32)
-    soundd.loaded_sounds = {AudibleAlert.laneChange: samples, AudibleAlert.audio5: samples}
+    soundd.loaded_sounds = {spoken: samples, AudibleAlert.audio5: samples, AudibleAlert.audio7: samples}
     soundd.get_sound_data(20)  # The short selfdrive event has already ended.
     soundd.get_audible_alert(_SoundSubMaster(7))
-    assert soundd.current_alert == AudibleAlert.laneChange
+    assert soundd.current_alert == spoken
     assert soundd.current_sound_frame == 20
     soundd.get_sound_data(80)
     soundd.get_audible_alert(_SoundSubMaster(5))
     assert soundd.current_alert == AudibleAlert.audio5
     assert soundd.carrot_count_down == 5
 
-  def test_urgent_alert_still_interrupts_lane_sentence(self):
+  @pytest.mark.parametrize("spoken", [AudibleAlert.laneChange, AudibleAlert.stopping])
+  def test_urgent_alert_still_interrupts_sentence(self, spoken):
     soundd = Soundd.__new__(Soundd)
-    soundd.current_alert = AudibleAlert.laneChange
-    soundd.current_alert_type = 'audioLaneChange/warning'
+    soundd.current_alert = spoken
+    soundd.current_alert_type = 'trafficStopping/warning' if spoken == AudibleAlert.stopping else 'audioLaneChange/warning'
     soundd.current_sound_frame = 20
     soundd.carrot_count_down = 100
-    soundd.loaded_sounds = {AudibleAlert.laneChange: [0] * 100, AudibleAlert.warningImmediate: [0] * 100}
+    soundd.loaded_sounds = {spoken: [0] * 100, AudibleAlert.warningImmediate: [0] * 100}
     sm = _SoundSubMaster(7)
     sm['selfdriveState'].alertSound = SimpleNamespace(raw=AudibleAlert.warningImmediate)
     sm['selfdriveState'].alertType = 'driverDistracted3/permanent'
