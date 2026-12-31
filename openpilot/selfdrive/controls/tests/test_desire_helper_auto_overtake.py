@@ -4,7 +4,13 @@ from types import SimpleNamespace
 from openpilot.cereal import log
 from openpilot.selfdrive.controls.tests import test_desire_helper as base
 
-make_car_state = base.make_car_state
+def make_car_state(left_blinker=False):
+  car = base.make_car_state(left_blinker)
+  car.leftBlindspot = car.rightBlindspot = car.tbtRightRearBlocked = False
+  car.tbtRearInputsAvailable = True
+  car.brakePressed = False
+  car.leftLongDist = car.rightLongDist = car.leftRearLongDist = car.rightRearLongDist = 0.
+  return car
 
 
 class TestDesireHelperAutoOvertake:
@@ -17,7 +23,7 @@ class TestDesireHelperAutoOvertake:
     self.carrot_man.carrotArg = "LEFT"
 
   def update(self, fresh=True):
-    self.helper.update(make_car_state(), SimpleNamespace(), True, 0.1, self.carrot_man, SimpleNamespace(), atc_valid=fresh)
+    self.helper.update(make_car_state(), SimpleNamespace(), True, 0.1, self.carrot_man, log.RadarState.new_message(), atc_valid=fresh)
 
   def test_held_request_starts_a_normal_lane_change(self):
     self.update()
@@ -50,7 +56,7 @@ class TestDesireHelperAutoOvertake:
 
   def _run(self, frames, lane_change_prob):
     for _ in range(frames):
-      self.helper.update(make_car_state(), SimpleNamespace(), True, lane_change_prob, self.carrot_man, SimpleNamespace(),
+      self.helper.update(make_car_state(), SimpleNamespace(), True, lane_change_prob, self.carrot_man, log.RadarState.new_message(),
                          atc_valid=True)
 
   def test_release_on_finishing_changes_exactly_one_lane(self):
@@ -72,7 +78,7 @@ class TestDesireHelperAutoOvertake:
     if left_line_y is not None:
       line = SimpleNamespace(y=[left_line_y])
       model.laneLines = [line, line, SimpleNamespace(y=[1.8]), line]
-    self.helper.update(car, model, True, lane_change_prob, self.carrot_man, SimpleNamespace(), atc_valid=True)
+    self.helper.update(car, model, True, lane_change_prob, self.carrot_man, log.RadarState.new_message(), atc_valid=True)
 
   def test_target_blind_spot_before_crossing_cancels_the_change(self):
     self._step(1.6)
@@ -104,17 +110,17 @@ class TestDesireHelperAutoOvertake:
     self._step(2.4, bsd=True)
     assert self.helper.lane_change_state == log.LaneChangeState.laneChangeStarting
 
-  def test_without_lane_lines_the_change_continues(self):
+  def test_without_lane_lines_a_blind_spot_still_vetoes_the_request(self):
     self._step()
     self._step()
     self._step(bsd=True)
-    assert self.helper.lane_change_state == log.LaneChangeState.laneChangeStarting
+    assert self.helper.lane_change_state == log.LaneChangeState.off
 
   def test_driver_lane_change_keeps_existing_blind_spot_behavior(self):
     self.carrot_man.carrotArg = "NONE"
-    self.helper.update(make_car_state(left_blinker=True), SimpleNamespace(), True, 0.1, self.carrot_man, SimpleNamespace(),
+    self.helper.update(make_car_state(left_blinker=True), SimpleNamespace(), True, 0.1, self.carrot_man, log.RadarState.new_message(),
                        atc_valid=True)
-    self.helper.update(make_car_state(left_blinker=True), SimpleNamespace(), True, 0.1, self.carrot_man, SimpleNamespace(),
+    self.helper.update(make_car_state(left_blinker=True), SimpleNamespace(), True, 0.1, self.carrot_man, log.RadarState.new_message(),
                        atc_valid=True)
     assert self.helper.lane_change_state == log.LaneChangeState.laneChangeStarting
     assert not self.helper.overtake_lane_change
@@ -128,7 +134,7 @@ class TestDesireHelperAutoOvertake:
       car = make_car_state()
       self.lamp_frame = getattr(self, "lamp_frame", -1) + 1
       car.blinkerLamp = side if self.lamp_frame % 14 < 7 else 0
-      self.helper.update(car, SimpleNamespace(), True, lane_change_prob, self.carrot_man, SimpleNamespace(), atc_valid=True)
+      self.helper.update(car, SimpleNamespace(), True, lane_change_prob, self.carrot_man, log.RadarState.new_message(), atc_valid=True)
 
   def test_moves_after_three_flashes_and_stops_the_indicator_after_five(self):
     for arg, side, direction in (("LEFT", 1, log.LaneChangeDirection.left), ("RIGHT", 2, log.LaneChangeDirection.right)):
@@ -205,7 +211,7 @@ class TestDesireHelperAutoOvertake:
       car.turnSignalDriverValid, car.turnSignalDriverDirection = True, 0
       if frame > 5:
         self.helper.boundary_indicator.own(time.monotonic(), 1)
-      self.helper.update(car, SimpleNamespace(), True, 0.1, self.carrot_man, SimpleNamespace(), atc_valid=True)
+      self.helper.update(car, SimpleNamespace(), True, 0.1, self.carrot_man, log.RadarState.new_message(), atc_valid=True)
       if started is None and self.helper.lane_change_state == log.LaneChangeState.laneChangeStarting:
         started = frame
     assert started is not None and 35 <= started <= 60
@@ -232,7 +238,7 @@ class TestDesireHelperAutoOvertake:
     assert self.helper.lane_change_state == log.LaneChangeState.laneChangeStarting
     car = make_car_state()
     car.steeringPressed, car.steeringTorque = True, -100.0
-    self.helper.update(car, SimpleNamespace(), True, 0.1, self.carrot_man, SimpleNamespace(), atc_valid=True)
+    self.helper.update(car, SimpleNamespace(), True, 0.1, self.carrot_man, log.RadarState.new_message(), atc_valid=True)
     assert self.helper.lane_change_state == log.LaneChangeState.off
 
   def test_car_appearing_at_any_moment_before_the_crossing_ends_in_our_lane(self):
@@ -266,7 +272,7 @@ class TestDesireHelperAutoOvertake:
         started = started or starting
         line = SimpleNamespace(y=[-y])
         model = SimpleNamespace(laneLines=[line, line, SimpleNamespace(y=[1.8]), line])
-        self.helper.update(car, model, True, 0.1, self.carrot_man, SimpleNamespace(), atc_valid=True)
+        self.helper.update(car, model, True, 0.1, self.carrot_man, log.RadarState.new_message(), atc_valid=True)
         left = self.helper.lane_change_direction == log.LaneChangeDirection.left
         states.append((names[self.helper.lane_change_state], "left" if left else "none"))
       assert self.helper.lane_change_state == log.LaneChangeState.off, danger_frame
@@ -285,7 +291,7 @@ class TestDesireHelperAutoOvertake:
         self.carrot_man.carrotArg = "NONE"
         car = make_car_state()
         car.steeringPressed, car.steeringTorque = True, -100.0
-        self.helper.update(car, SimpleNamespace(), True, 0.0, self.carrot_man, SimpleNamespace(), atc_valid=True)
+        self.helper.update(car, SimpleNamespace(), True, 0.0, self.carrot_man, log.RadarState.new_message(), atc_valid=True)
       else:
         if veto == 'abort':
           self.carrot_man.carrotArg = "ABORT"

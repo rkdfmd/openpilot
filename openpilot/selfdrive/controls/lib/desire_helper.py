@@ -1020,10 +1020,14 @@ class DesireHelper(AutoOvertakeDesireMixin):
                 self.carrot_lane_change_count = 0
                 self.lane_change_state = LaneChangeState.off
                 self.lane_change_direction = LaneChangeDirection.none
+              # lfa2: a route request can take over immediately when a pass is withdrawn.
+              route = atc_lane_change_only and not self.tesla_auto_signals and not self.carrot_lane_change_count
+              if route and can_start and self._overtake_veto(target_left):
+                can_start = False
               if (can_start and (not assistant_direction or self.assistant_lane.start_allowed())
                   and self._overtake_signalled(driver_enabled, carrotMan)):  # lfa2 AutoOvertake
                 self.lane_change_state = LaneChangeState.laneChangeStarting
-                self._overtake_start(driver_enabled, carrotMan)  # lfa2 AutoOvertake
+                self._overtake_start(driver_enabled, carrotMan, route)  # lfa2 AutoOvertake
 
         elif self.lane_change_state == LaneChangeState.laneChangeStarting:
           # A press before the car centre crossed the line re-lights this change's lamp and is ignored (never a second
@@ -1085,7 +1089,7 @@ class DesireHelper(AutoOvertakeDesireMixin):
 
     if self.lane_change_state in (LaneChangeState.off, LaneChangeState.preLaneChange):
       self.crossing = LaneCrossing()
-      self.overtake_lane_change = False  # lfa2 AutoOvertake
+      self.overtake_lane_change = self.route_lane_change = False  # lfa2 AutoOvertake
     # A queued request lives until the next change starts; waiting in preLaneChange (blocked) it gets the same
     # 5 flashes as a one-touch press, and it ends if the lamp side changes or everything goes off.
     if self.lane_change_state == LaneChangeState.preLaneChange and self.queued_lane_change != BLINKER_NONE:

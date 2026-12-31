@@ -333,6 +333,7 @@ class Car:
       return e.init(which)
     cs, cc, mv = event('carState'), event('carControl'), event('modelV2')
     cs.vEgo, cs.vCruise, cs.cruiseState.enabled, cs.tbtRearInputsAvailable = 25.0, 90, True, True
+    cs.canValid, cs.tbtRightRearBlocked = True, False
     cs.leftLongDist = cs.rightLongDist = 0.0
     cc.latActive = cc.longActive = True
     mv.meta.laneChangeState, mv.meta.laneChangeDirection = 'off', 'none'
@@ -361,7 +362,7 @@ class Car:
       message.laneCurrent.meta.receivedMonoTimeNanos = int(self.now * 1e9)
     for _ in range(round(seconds / DT)):
       self.now += DT
-      self.sm.recv_time['carrotNavi'] = self.now
+      self.sm.recv_time = dict.fromkeys(self.sm, self.now)
       self.serv.debugText, self.serv.atcType = "길", atc
       self.serv._update_auto_overtake(self.sm, self.sm['carState'], self.now, True, False, False)
     return self.serv

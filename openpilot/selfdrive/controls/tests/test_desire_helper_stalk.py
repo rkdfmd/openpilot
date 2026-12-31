@@ -89,7 +89,13 @@ class TestDesireHelperStalkRequest:
     if counters:
       car.leftBlinkerStalkCount, car.rightBlinkerStalkCount = self.left_count, 0
     model = SimpleNamespace(laneLines=[SimpleNamespace(y=[y]) for y in (-5.0, *lines, 5.0)]) if lines else SimpleNamespace()
-    self.helper.update(car, model, True, lane_change_prob, self.carrot_man, SimpleNamespace(), indicator_valid=indicator_fresh)
+    if self.helper.route_lane_change:
+      # Keep the same valid, clear sensors used by start_right_atc during the simulated manoeuvre.
+      car.tbtRearInputsAvailable, car.tbtRightRearBlocked = True, False
+      car.leftBlindspot = car.rightBlindspot = car.brakePressed = False
+      car.leftLongDist = car.rightLongDist = car.leftRearLongDist = car.rightRearLongDist = 0.
+    self.helper.update(car, model, True, lane_change_prob, self.carrot_man, log.RadarState.new_message(),
+                       indicator_valid=indicator_fresh, atc_valid=self.helper.route_lane_change and indicator_fresh)
     return self.helper.lane_change_state
 
   def start_and_cross(self, counters=True):

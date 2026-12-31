@@ -16,6 +16,7 @@ from openpilot.selfdrive.controls.lib.desire_lib.constants import (
   LaneChangeState, LaneChangeDirection, BLINKER_LEFT, BLINKER_RIGHT,
 )
 from openpilot.selfdrive.controls.lib.desire_lib.hidden_car import HiddenCar
+from openpilot.selfdrive.controls.lib.desire_lib.side_guard import side_veto
 
 
 OVERTAKE_ARGS = ("LEFT", "RIGHT", "RIGHT_NOW")  # RIGHT_NOW: oncoming traffic, return without waiting for the indicator
@@ -34,6 +35,7 @@ def _dashed(side):
 class AutoOvertakeDesireMixin:
   carrot_fresh = False          # carrotMan + radarState fresh this frame (set from atc_valid in update)
   overtake_lane_change = False  # the running change was started by an AutoOvertake request (not the driver)
+  route_lane_change = False     # track ordinary automatic ATC separately from the overtake lamp
   overtake_signalling = False   # the indicator is requested ahead of an admitted change
   overtake_flashes = 0          # complete flashes on the target side since then
   overtake_lit_frames = 0
@@ -45,6 +47,8 @@ class AutoOvertakeDesireMixin:
   def _overtake_inputs(self, atc_valid, carstate, radarState):
     """Every frame, before the lane change logic."""
     self.carrot_fresh = bool(atc_valid)
+    self.overtake_car = carstate
+    self.overtake_radar = radarState
     self.nudge = getattr(carstate, "steeringTorque", 0.0) if getattr(carstate, "steeringPressed", False) else 0.0
     self._watch_shoulder(self.right)
     if self.beside is None:
@@ -93,8 +97,7 @@ class AutoOvertakeDesireMixin:
             side.dist_to_edge - side.lane_width_queue[-1] > SHOULDER_GROWTH_M)  # not the average, which lags behind
 
   def _route_blocked(self):
-    """A route-guided change waits while a car may be right beside us. The driver's nudge at the wheel starts it anyway,
-    and requests by voice or remote keep their own rules."""
+    """Early route check. A nudge can clear this wait, but not the final automatic lane veto."""
     if self.carrot_lane_change_count > 0 or self._auto_app_direction or self.beside is None:
       return False
     left = self.lane_change_direction == LaneChangeDirection.left
@@ -106,12 +109,24 @@ class AutoOvertakeDesireMixin:
     supported = self.kick_supported if kick else self.external_indicator_supported
     return supported and self.params.get_int("AutoBlinkerControl") == 2
 
+  def _overtake_veto(self, left):
+    if not self.carrot_fresh or self.beside is None:
+      return True
+    return (self.beside[0 if left else 1].hidden or
+            side_veto(self.overtake_car, self.overtake_radar, "left" if left else "right"))
+
   def _overtake_signalled(self, driver_enabled, carrotMan):
     """An admitted AutoOvertake change starts after three real flashes; admission is checked again on that frame.
 
     The lamp comes from the car (carState.blinkerLamp), so a request that never lights it never moves: AutoOvertake
     times out and shows it. AutoBlinkerControl other than 2 keeps the previous start without the indicator.
     """
+    if self._overtake_requested(carrotMan):
+      left = self.lane_change_direction == LaneChangeDirection.left
+      if left != (carrotMan.carrotArg == "LEFT") or self._overtake_veto(left):
+        self.overtake_signalling = False
+        self.overtake_flashes = self.overtake_lit_frames = 0
+        return False
     if driver_enabled:
       return True
     if not self._overtake_requested(carrotMan):
@@ -174,32 +189,32 @@ class AutoOvertakeDesireMixin:
   def _overtake_other_request(carrotMan):
     return carrotMan.carrotCmd == 'OVERTAKE' and carrotMan.carrotArg in OVERTAKE_ARGS
 
-  def _overtake_start(self, driver_enabled, carrotMan):
+  def _overtake_start(self, driver_enabled, carrotMan, route=False):
     self.overtake_lane_change = not driver_enabled and self._overtake_requested(carrotMan)
+    self.route_lane_change = route and not self.overtake_lane_change
 
   def _overtake_cancel(self, carstate, carrotMan, since_crossing):
     """Cancel an AutoOvertake change before the car crosses the line: the target blind spot lights, or carrot_serv
     sends ABORT (a car close ahead in the target lane, or the driver brakes).
 
-    Only while the model lane lines can show the crossing; without them the position is unknown and the change
-    continues like any other (driver countersteer still cancels). AutoOvertake sees the cancelled change and ends
-    without retrying.
+    Stop requesting the change on a veto until a crossing is observed. Do not command a reverse
+    lane change when an obstacle appears after crossing.
     """
-    if self.lane_change_state != LaneChangeState.laneChangeStarting or not self.overtake_lane_change:
+    if self.lane_change_state != LaneChangeState.laneChangeStarting or not (self.overtake_lane_change or self.route_lane_change):
       return False
     left = self.lane_change_direction == LaneChangeDirection.left
     torque = getattr(carstate, "steeringTorque", 0.0)
     # The common countersteer cancel follows the held request, which may be released during the change.
     countersteer = getattr(carstate, "steeringPressed", False) and (torque < 0 if left else torque > 0)
     # Cancelled right at the line the car may settle in either lane: AutoOvertake follows the lane lines to know which.
-    if not countersteer and (since_crossing >= 0.0 or self.crossing.y_min is None):
+    if not countersteer and since_crossing >= 0.0:
       return False
-    abort = (self.carrot_fresh and getattr(carrotMan, "carrotCmd", "") == "OVERTAKE" and
+    abort = (self.overtake_lane_change and self.carrot_fresh and getattr(carrotMan, "carrotCmd", "") == "OVERTAKE" and
              getattr(carrotMan, "carrotArg", "") == "ABORT")
-    if not countersteer and not abort and not getattr(carstate, "leftBlindspot" if left else "rightBlindspot", False):
+    if not countersteer and not abort and not self._overtake_veto(left):
       return False
     self.lane_change_state = LaneChangeState.off
     self.lane_change_direction = LaneChangeDirection.none
-    self.overtake_lane_change = False
+    self.overtake_lane_change = self.route_lane_change = False
     self.desireLog = "OVERTAKE:COUNTERSTEER" if countersteer else "OVERTAKE:ABORT" if abort else "OVERTAKE:BSD_CANCEL"
     return True

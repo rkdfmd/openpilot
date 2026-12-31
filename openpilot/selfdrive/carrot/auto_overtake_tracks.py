@@ -5,6 +5,8 @@ more than 18 km/h slower or faster than us, exactly the slow car a pass must not
 """
 import math
 
+from openpilot.selfdrive.controls.lib.desire_lib.hidden_car import CLOSE_M
+
 MAX_RANGE_M = 120.0
 RIGHT_FAR_M = 170.0             # before a move right look farther: the car will stay in that lane
 ONCOMING_RANGE_M = 70.0         # farther ones may only look adjacent on a curve
@@ -37,7 +39,7 @@ def side_cars(points, path_x, path_y, v_ego, lead_d=None, lead_v=0.0):
     return (), (), (), False
   for p in points:  # a car beside us has d = 0
     d, y, v_rel = float(p.dRel), float(p.yRel), float(p.vRel)
-    if not p.measured or str(p.radarSource) == "scc" or not all(map(math.isfinite, (d, y, v_rel))) or not 0.0 <= d <= RIGHT_FAR_M:
+    if not p.measured or str(p.radarSource) == "scc" or not all(map(math.isfinite, (d, y, v_rel))) or not -CLOSE_M <= d <= RIGHT_FAR_M:
       continue
     offset, v = y - _path_left(path_x, path_y, d), v_ego + v_rel
     if d > MAX_RANGE_M:
@@ -47,7 +49,7 @@ def side_cars(points, path_x, path_y, v_ego, lead_d=None, lead_v=0.0):
     seen |= abs(offset) > RIGHT_MIN_M
     if not HUGGING_M < abs(offset) <= MAX_OFFSET_M:
       continue
-    if abs(v) < STATIONARY_MPS and not (STATIONARY_RANGE_M[0] <= d <= STATIONARY_RANGE_M[1] and
+    if abs(d) > CLOSE_M and abs(v) < STATIONARY_MPS and not (STATIONARY_RANGE_M[0] <= d <= STATIONARY_RANGE_M[1] and
                                         STATIONARY_OFFSET_M[0] <= abs(offset) <= STATIONARY_OFFSET_M[1]):
       continue
     if v < ONCOMING_SPEED and (d > ONCOMING_RANGE_M or abs(offset) > ONCOMING_MAX_OFFSET_M):

@@ -25,6 +25,8 @@ class PassBoostMixin:
     self.pass_cmd_index = self.carrot_cmd_index
     self.pass_frames += 1
     engaged = CC.enabled and not CS.brakePressed
+    aborted = self.carrot_cmd == "OVERTAKE" and self.carrot_arg == "ABORT"
+    sensors_ok = CS.canValid and CS.tbtRearInputsAvailable
     speed = self.v_cruise_kph
 
     if self.pass_raised_kph and abs(speed - self.pass_raised_kph) > SAME_KPH:
@@ -36,12 +38,12 @@ class PassBoostMixin:
 
     if self.pass_raised_kph:
       # An empty command slot: carrot_serv stopped or started anew, and nobody would end the boost.
-      if boost == 0 or not engaged or not self.carrot_cmd or self.pass_frames > BOOST_MAX_FRAMES:
+      if boost == 0 or aborted or not engaged or not sensors_ok or not self.carrot_cmd or self.pass_frames > BOOST_MAX_FRAMES:
         if abs(self._v_cruise_kph_at_brake - self.pass_raised_kph) <= SAME_KPH:
           self._v_cruise_kph_at_brake = self.pass_own_kph
         speed = self.pass_own_kph
         self.pass_own_kph, self.pass_raised_kph, self.pass_frames = 0.0 if engaged else speed, 0.0, 0
-    elif boost and engaged and speed + SAME_KPH < self._cruise_speed_max:
+    elif boost and engaged and sensors_ok and speed + SAME_KPH < self._cruise_speed_max:
       self.pass_own_kph, self.pass_frames = speed, 0
       speed = self.pass_raised_kph = min(speed + boost, self._cruise_speed_max)
     elif self.pass_own_kph:

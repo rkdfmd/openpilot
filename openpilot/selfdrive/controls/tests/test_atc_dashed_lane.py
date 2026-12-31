@@ -89,6 +89,9 @@ def test_dashed_waits_for_safety_then_rechecks_without_another_line_edge(drive, 
   drive.md.laneLines[3].y = [5.4] * 33
   drive.md.roadEdges[1].y = [8.0] * 33
   drive.stale_line, drive.valid = False, True
+  if block == 'bsd':
+    assert drive.step(60) == LCS.preLaneChange
+    drive.cs.rightRearLongDist = 16.
   drive.step(60)
   assert drive.h.lane_change_state == LCS.laneChangeStarting
 
@@ -521,6 +524,8 @@ def test_route_change_waits_for_a_car_that_went_out_of_view_beside_us(drive):
   drive.cs.rightBlindspot = True  # it falls back at last
   drive.step(20)
   drive.cs.rightBlindspot, drive.cs.rightRearLongDist = False, 8.0
+  assert drive.step(60) == LCS.preLaneChange
+  drive.cs.rightRearLongDist = 16.
   assert drive.step(60) == LCS.laneChangeStarting
 
 
@@ -531,11 +536,11 @@ def test_route_change_starts_late_rather_than_never(drive):
 
 
 @pytest.mark.parametrize('torque', [-200.0, 200.0])
-def test_driver_nudge_to_the_right_starts_the_route_change_anyway(drive, torque):
+def test_driver_nudge_does_not_override_hidden_car_for_route_change(drive, torque):
   _car_beside(drive)
   drive.cs.steeringPressed, drive.cs.steeringTorque = True, torque
   drive.step(1)
-  assert (drive.h.lane_change_state == LCS.laneChangeStarting) == (torque < 0)
+  assert drive.h.lane_change_state != LCS.laneChangeStarting
 
 
 def test_driver_indicator_and_remote_requests_keep_their_own_rules(drive):
@@ -631,3 +636,14 @@ def test_geometry_only_atc_rechecks_traffic(drive, block):
   if block == 'front_gap':
     drive.radar.leadsRight = [{'status': True, 'dRel': 32.0, 'vRel': -10.0, 'vLead': 10.0}]
   assert drive.step(15) == (LCS.laneChangeStarting if block == 'none' else LCS.preLaneChange)
+
+
+@pytest.mark.parametrize("phase", ["waiting", "moving"])
+@pytest.mark.parametrize("distance", [-12., -3., 0., .05, 3.])
+def test_route_side_track_veto(drive, phase, distance):
+  drive.cs.rightLaneLine = 10
+  if phase == "moving":
+    assert drive.step(8) == LCS.laneChangeStarting
+  drive.radar.leadsRight = [dict(status=True, dRel=distance, vRel=0., vLead=20., dPath=-3.5, radarTrackId=1)]
+  for _ in range(8):
+    assert drive.step() not in (LCS.laneChangeStarting, LCS.laneChangeFinishing)

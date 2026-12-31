@@ -451,15 +451,16 @@ def test_return_cancelled_by_blind_spot_waits_and_tries_again():
   out, _, inp = run(ao, replace(inp, lc_state=LC_STARTING, lc_dir="right"), 0.5)
   # DesireHelper cancels the return when the right blind spot lights before the crossing.
   out, boosts, inp = run(ao, replace(inp, lc_state=LC_OFF, lc_dir="none", right_bsd=True), 1.5)
-  assert ao.state == PASSING and out.lane == "NONE" and boosts == []
-  out, _, inp = run(ao, replace(inp, right_bsd=False), 8.0)
+  assert ao.state == PASSING and out.lane == "NONE" and boosts == [0]  # restore at the first cancellation
+  out, boosts, inp = run(ao, replace(inp, right_bsd=False, v_cruise_kph=100.), 8.0)
+  assert not boosts
   assert out.lane == "NONE" and ao.return_reason.startswith("재시도")
   out, _, inp = run(ao, inp, 3.0)
   assert out.lane == "RIGHT"
   # The driver steers against the return: the pass ends.
   out, _, inp = run(ao, replace(inp, lc_state=LC_STARTING, lc_dir="right"), 0.5)
   out, boosts, inp = run(ao, replace(inp, lc_state=LC_OFF, lc_dir="none", steering_pressed=True), 1.5)
-  assert ao.state == IDLE and boosts == [0]
+  assert ao.state == IDLE and not boosts  # no second boost to undo
 
 
 def test_left_request_is_withdrawn_while_signalling_when_a_car_appears():
@@ -713,10 +714,10 @@ def test_car_behind_on_the_left_cancels_the_indicator_before_moving():
   assert out.lane == "LEFT"
 
 
-def test_rear_distance_that_never_showed_a_clear_lane_is_ignored():
+def test_close_rear_distance_blocks_even_without_a_previous_clear_sample():
   ao = make()
   out, _, _ = run(ao, eligible(left_rear_d=3.2), 5.2)
-  assert out.lane == "LEFT"
+  assert out.lane == "NONE"
 
 
 def test_slow_car_appearing_in_the_left_lane_stops_the_signalling_pass():
@@ -814,6 +815,8 @@ def test_return_waits_until_the_passed_car_is_far_enough_behind():
   out, _, inp = run(ao, replace(inp, right_bsd=False, right_rear_d=9.0), 6.0)
   assert out.lane == "NONE" and ao.return_reason == "오른쪽뒤차"
   out, _, inp = run(ao, replace(inp, right_rear_d=16.0), 2.2)
+  assert out.lane == "NONE"  # the full clear interval starts after the near-field veto
+  out, _, inp = run(ao, inp, 1.)
   assert out.lane == "RIGHT"
   out, _, back = run(ao, replace(inp, right_rear_d=11.0), 0.1)  # closing again while signalling
   assert out.lane == "ABORT" and ao.state == PASSING
@@ -1022,7 +1025,7 @@ def test_opposite_carriageway_beside_the_passing_lane_is_no_oncoming_car():
 
 
 def test_radar_ghost_of_an_oncoming_car_starts_and_blocks_nothing():
-  ao, inp = passing_with_lines()
+  ao, inp = passing_with_lines(right_leads=((45., -5.),))
   ghost = replace(inp, lead_status=True, lead_d=50.0, lead_v=-20.0, right_leads=())
   out, _, inp = run(ao, ghost, 2 * DT)
   assert out.lane == "NONE" and ao.oncoming_until == 0.0

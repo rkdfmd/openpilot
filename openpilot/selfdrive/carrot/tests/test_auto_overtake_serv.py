@@ -20,6 +20,7 @@ class SM(dict):
     super().__init__(d)
     self.alive = dict.fromkeys(d, True)
     self.valid = dict.fromkeys(d, True)
+    self.recv_time = dict.fromkeys(d, 100.)
 
 
 def event(which):
@@ -30,6 +31,8 @@ def event(which):
 
 def make_inputs():
   cs = event('carState')
+  cs.canValid = True
+  cs.tbtRightRearBlocked = False
   cs.vEgo = 90 / 3.6
   cs.vCruise = 100
   cs.cruiseState.enabled = True
@@ -61,6 +64,7 @@ def make_inputs():
 def run(serv, sm, cs, now, frames):
   for _ in range(frames):
     now += 0.05
+    sm.recv_time = dict.fromkeys(sm, now)
     serv._update_auto_overtake(sm, cs, now, True, False, False)
   return now
 
@@ -236,6 +240,7 @@ def test_far_guidance_never_blocks_a_pass():
     now = 100.0
     for _ in range(110):
       now += 0.05
+      sm.recv_time = dict.fromkeys(sm, now)
       serv.debugText = ""
       serv.update_auto_overtake(sm, cs, now, True, False, False)
     return serv

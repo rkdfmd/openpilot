@@ -152,7 +152,7 @@ class LaneMove:
       (ao.side_radar_seen, "옆레이더없음"),
       (inp.bsd_ok, "BSD정보없음"),
       (not (inp.left_bsd if side == "left" else inp.right_bsd), f"{name} BSD"),
-      (not ao.beside[side].hidden, f"{name} 옆차 확인"),
+      (not inp.occupied(side) and not ao.beside[side].hidden, f"{name} 옆차 확인"),
       (self._rear_free(inp, side, keep), f"{name} 뒤차"),
       (self._front_free(inp, side, keep), f"{name} 앞차"),
       (side == "right" or inp.now >= ao.oncoming_until, "마주 오는 차"),
@@ -250,6 +250,9 @@ class LaneMove:
       self.waited |= inp.lc_state == LC_PRE and inp.lc_dir == side
       if inp.lc_state == LC_STARTING and inp.lc_dir == side:
         self._go(MOVING, now)
+        reason = "브레이크" if inp.brake_pressed else self._traffic(inp, ao, side, keep=True)
+        if not crossed and reason:
+          self.ended, self.lane, self.abort_until = reason, "ABORT", math.inf
       elif not inp.slot_owned:
         self._end(inp, "다른 명령")
       elif not inp.active or inp.brake_pressed:
@@ -288,6 +291,8 @@ class LaneMove:
       rear = self.rear[side]
       reason = next((reason for bad, reason in (
         (inp.brake_pressed, "브레이크"),
+        (not inp.radar_ok or not inp.bsd_ok or inp.occupied(side) or (inp.left_bsd if side == "left" else inp.right_bsd),
+         f"{SIDE_NAMES[side]} 옆차 확인"),
         (ao._danger_ahead(near), f"{SIDE_NAMES[side]} 앞차"),
         (approach or rear.arrives() or rear.distance < REAR_ABORT_M, f"{SIDE_NAMES[side]} 뒤차"),
         (side == "left" and now < ao.oncoming_until, "마주 오는 차"),

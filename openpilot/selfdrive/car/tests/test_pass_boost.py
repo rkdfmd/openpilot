@@ -16,7 +16,7 @@ class Drive:
   def __init__(self, tap_speed=0):
     self.cruise = cruise.VCruiseCarrot(make_cp(brand="hyundai", carFingerprint="KIA_SORENTO_HEV_4TH_GEN", pcmCruise=False))
     self.cruise.params.values.update(AutoGasTokSpeed=tap_speed)
-    self.cs = car.CarState(canValid=True, gearShifter="drive", cruiseState={"available": True})
+    self.cs = car.CarState(canValid=True, tbtRearInputsAvailable=True, gearShifter="drive", cruiseState={"available": True})
     self.sm = SubMaster(self.cs)
     self.engaged, self.follow = False, []
     self.speed(OWN)
@@ -256,4 +256,31 @@ def test_supported_boost_values_restore(drive, speed):
   drive.command('BOOST', speed)
   assert drive.set_kph == OWN + speed
   drive.command('BOOST', 0)
+  assert drive.set_kph == OWN
+
+
+@pytest.mark.parametrize("signal", ["canValid", "tbtRearInputsAvailable"])
+@pytest.mark.parametrize("extra", range(1, 21))
+def test_sensor_loss_restores_and_does_not_replay_boost(drive, signal, extra):
+  drive.command("BOOST", extra)
+  assert drive.set_kph == OWN + extra
+  setattr(drive.cs, signal, False)
+  drive.frame()
+  assert drive.set_kph == OWN
+  drive.command("BOOST", extra)
+  assert drive.set_kph == OWN
+  setattr(drive.cs, signal, True)
+  drive.run(.5)
+  assert drive.set_kph == OWN
+
+
+@pytest.mark.parametrize('extra', range(1, 21))
+def test_abort_ends_boost_even_while_lane_command_occupies_slot(drive, extra):
+  drive.command('BOOST', extra)
+  assert drive.set_kph == OWN + extra
+  drive.command('OVERTAKE', 'RIGHT')
+  drive.command('OVERTAKE', 'ABORT')
+  assert drive.set_kph == OWN
+  drive.command('OVERTAKE', 'NONE')
+  drive.run(.8)
   assert drive.set_kph == OWN

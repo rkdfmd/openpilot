@@ -144,7 +144,7 @@ The current `carrot_settings.json` contains **232 parameters**. The driver-monit
 
 ## ATC · Auto Turn
 
-General ATC and Stock Navi ATC each have an extra passing speed setting from 0 to 20 km/h. Both default to 0 km/h.
+General ATC and Stock Navi ATC each have an extra passing speed setting from 0 to 20 km/h. Both default to 0 km/h. A late lane change completion after cancellation cannot start a speed increase. If radar or rear monitoring data become invalid, the system blocks the increase or requests restoration of the original speed.
 
 Open either card directly under **ATC · Auto Turn** at the top of the first settings screen. Existing saved values and defaults are preserved.
 

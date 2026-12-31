@@ -16,6 +16,7 @@ from openpilot.selfdrive.carrot.auto_overtake_button import OVERTAKE_ACTIVE_PARA
 from openpilot.selfdrive.carrot.auto_overtake_tracks import ONCOMING_SPEED, side_cars
 from openpilot.selfdrive.carrot.lane_guide_serv import LaneGuideServMixin
 from openpilot.selfdrive.carrot.signal_road_policy import navi_motorway
+from openpilot.selfdrive.controls.lib.desire_lib.side_guard import sensor_fault, side_warning
 
 OVERTAKE_EXIT_GUARD_M = 2000.0
 # radarState side leads are everything beyond 1.8 m from our path: an exit ramp, two lanes over, even a guardrail.
@@ -145,7 +146,7 @@ class AutoOvertakeServMixin(LaneGuideServMixin):
       return
     try:
       inp = self._overtake_input(sm, CS, now, highway, enforcement, exit_near, limit_kph)
-    except (AttributeError, IndexError, TypeError, ValueError):
+    except (AttributeError, IndexError, KeyError, TypeError, ValueError):
       inp = OvertakeInput(now=now)  # unreadable inputs: inactive, every gate closed
     if guiding:
       # A change that the route needs comes first: no new pass, like close to an exit.
@@ -200,10 +201,13 @@ class AutoOvertakeServMixin(LaneGuideServMixin):
     cc = sm['carControl']
     radar = sm['radarState']
     model = sm['modelV2']
-    fresh = all(sm.alive[k] and sm.valid[k] for k in ('carState', 'carControl', 'radarState', 'modelV2'))
-    tracks_ok = sm.alive['liveTracks'] and sm.valid['liveTracks']
-    errors = radar.radarErrors
-    radar_ok = fresh and tracks_ok and not (errors.canError or errors.radarFault or errors.wrongConfig or errors.radarUnavailableTemporary)
+
+    def current(key):
+      return sm.alive[key] and sm.valid[key] and 0 <= now - sm.recv_time[key] < .35
+
+    fresh = all(current(k) for k in ('carState', 'carControl', 'radarState', 'modelV2'))
+    tracks_ok = current('liveTracks')
+    radar_ok = fresh and CS.canValid and tracks_ok and not sensor_fault(radar)
     probs = list(model.laneLineProbs)
     lead = radar.leadOne
 
@@ -260,9 +264,9 @@ class AutoOvertakeServMixin(LaneGuideServMixin):
       left_line_m=-float(lines[1].y[0]) if has_lines else None,
       right_line_m=float(lines[2].y[0]) if has_lines else None,
       lines_sure=len(probs) >= 3 and min(probs[1], probs[2]) >= 0.5,
-      left_bsd=bool(CS.leftBlindspot),
+      left_bsd=bool(side_warning(CS, "left")),
       left_rear_d=float(getattr(CS, "leftRearLongDist", 0.0)),
-      right_bsd=bool(CS.rightBlindspot),
+      right_bsd=bool(side_warning(CS, "right")),
       lead_status=bool(lead.status),
       lead_d=float(lead.dRel),
       lead_v=float(lead.vLead),
