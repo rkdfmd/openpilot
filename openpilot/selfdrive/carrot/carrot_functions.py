@@ -7,6 +7,7 @@ import numpy as np
 from openpilot.common.realtime import DT_MDL
 from openpilot.common.constants import CV
 from openpilot.common.filter_simple import MyMovingAverage
+from openpilot.selfdrive.carrot.auto_overtake_accel import pass_accel  # lfa2
 from openpilot.selfdrive.carrot.carrot_man_input import get_carrot_man
 from openpilot.selfdrive.carrot.t_follow import (
   get_t_follow_mode_factor, get_t_follow_mode_max, get_speed_t_follow_factor, get_lead_response_for_gap, ramp_t_follow,
@@ -253,6 +254,7 @@ class CarrotPlanner:
     cruiseMaxVals = [self.cruiseMaxVals0, self.cruiseMaxVals1, self.cruiseMaxVals2, self.cruiseMaxVals3, self.cruiseMaxVals4, self.cruiseMaxVals5, self.cruiseMaxVals6]
     factor = self.myHighModeFactor if self.myDrivingMode == DrivingMode.High else self.mySafeFactor
     accel = np.interp(v_ego, A_CRUISE_MAX_BP_CARROT, cruiseMaxVals) * factor
+    accel = pass_accel(v_ego, accel, *getattr(self, "pass_inputs", ()))  # lfa2 AutoOvertake
     if self.vehicle_navi_junction_accel_limited:
       accel = min(accel, 0.8)
     return accel
@@ -583,6 +585,7 @@ class CarrotPlanner:
     #controlsState = sm['controlsState']
     radarstate = sm['radarState']
     self.signal_lead_present = bool(radarstate.leadOne.status)
+    self.pass_inputs = (get_carrot_man(sm), radarstate.leadOne)  # lfa2
     model = sm['modelV2']
 
     #self.soft_hold_active = sm['carControl'].hudControl.softHoldActive # carrot 1

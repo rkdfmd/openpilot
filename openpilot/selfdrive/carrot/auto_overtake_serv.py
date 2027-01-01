@@ -39,17 +39,20 @@ OVERTAKE_DISABLED = (False, 5, 5, 10, 3, 0, False)
 class AutoOvertakeServMixin(LaneGuideServMixin):
   def read_auto_overtake_params(self):
     # Stock-navi guidance uses its own AutoOvertake values when ATC Settings Source is on.
-    self.auto_overtake_settings = self._read_overtake_settings("AutoOvertake")
-    self.auto_overtake_settings_vnavi = self._read_overtake_settings("VehicleNaviAtcOvertake")
+    # Which guidance leads changes on the road. An added speed of 0 in one of the two sets means "like the other one",
+    # or a driver who chose it in one menu would pass without it half of the time.
+    shared = self._get_int_param("AutoOvertakeBoost", 0) or self._get_int_param("VehicleNaviAtcOvertakeBoost", 0)
+    self.auto_overtake_settings = self._read_overtake_settings("AutoOvertake", shared)
+    self.auto_overtake_settings_vnavi = self._read_overtake_settings("VehicleNaviAtcOvertake", shared)
     self.overtake_switched_on = self._get_bool_param(OVERTAKE_ACTIVE_PARAM, False)  # long LFA press, off at every start
     self.read_lane_guide_params()
 
-  def _read_overtake_settings(self, prefix):
+  def _read_overtake_settings(self, prefix, shared_boost=0):
     return (
       self._get_bool_param(prefix, False),
       self._get_int_param(prefix + "SpeedDiff", 5),
       self._get_int_param(prefix + "Time", 5),
-      self._get_int_param(prefix + "Boost", 0),
+      self._get_int_param(prefix + "Boost", 0) or shared_boost,
       self._get_int_param(prefix + "ReturnDelay", 3),
       self._get_int_param(prefix + "Enforcement", 0),
       self._get_bool_param(prefix + "RightFirst", True),

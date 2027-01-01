@@ -55,7 +55,7 @@ def test_sensor_failure_inhibits_or_restores_boost(bad, raised):
     inp = ao.boost(planner, inp)
   _, boosts, inp = ao.run(planner, replace(inp, **{bad: False}), 1.4)
   assert boosts == ([0] if raised else [])
-  _, boosts, _ = ao.run(planner, replace(inp, **{bad: True}, v_cruise_kph=100.), 3.)
+  _, boosts, _ = ao.run_cruise(planner, replace(inp, **{bad: True}, v_cruise_kph=100.), 3.)
   assert boosts == [10]  # and again once the sensors are back
 
 
@@ -80,7 +80,7 @@ def test_boost_comes_back_behind_a_camera_zone(at_start):
     inp = ao.boost(planner, inp)
   _, boosts, inp = ao.run(planner, replace(inp, enforcement=True), 3.)
   assert boosts == ([] if at_start else [0]) and planner.speed_note == '·단속구간'
-  _, boosts, _ = ao.run(planner, replace(inp, enforcement=False, v_cruise_kph=100.), 3.)
+  _, boosts, _ = ao.run_cruise(planner, replace(inp, enforcement=False, v_cruise_kph=100.), 3.)
   assert boosts == [10]
 
 

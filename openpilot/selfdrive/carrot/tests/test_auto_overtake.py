@@ -42,6 +42,17 @@ def run(ao, inp, seconds):
   return out, boosts, inp
 
 
+def run_cruise(ao, inp, seconds):
+  """run(), with the set speed following every boost command as cruise.py makes it."""
+  boosts, out, own = [], None, inp.v_cruise_kph
+  for _ in range(int(round(seconds / DT))):
+    out, more, inp = run(ao, inp, DT)
+    boosts += more
+    if more:
+      inp = replace(inp, v_cruise_kph=own + more[-1])
+  return out, boosts, inp
+
+
 def start_overtake(ao):
   out, _, inp = run(ao, eligible(), 5.2)
   assert out.lane == "LEFT" and ao.state == CHANGE_LEFT

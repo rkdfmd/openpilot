@@ -91,6 +91,8 @@ RIGHT_RANGE_WAIT_S = 20.0
 PAUSE_MAX_S = 10.0              # braking or a control/sensor dropout pauses a pass; longer ends it
 PAUSE_BOOST_S = 1.0             # shorter dropouts keep the raised set speed
 BOOST_AGAIN_S = 1.0             # raise it again once the reason that ended it has been gone this long
+BOOST_REPEAT_S = 1.0            # cruise.py has not raised the set speed this long after it was asked to
+BOOST_TRIES = 5
 BOOST_END_S = 1.0               # carState may still show the raised set speed this long after its end was sent
 ENDED_SHOW_S = 8.0              # how long the reason of an ended pass stays on screen
 COOLDOWN_SUCCESS_S = 20.0
@@ -329,6 +331,8 @@ class AutoOvertake:
     self.start_time = 0.0
     self.boost_active = False     # requested and not ended yet
     self.boost_by = 0
+    self.boost_seen = False       # the set speed has really been raised
+    self.boost_tries = 0
     self.boost_ended = -math.inf
     self.boost_fault_since = None
     self.boost_ok_since = None
@@ -689,10 +693,28 @@ class AutoOvertake:
     elif (not self.boost_active and ahead and self.boost_ok_since is not None and self._can_command(inp) and
           abs(inp.v_cruise_kph - self.original_kph) <= SET_SPEED_TOLERANCE_KPH):
       self.boost_active, self.restore_pending = True, False
-      self.last_cmd_time = now
-      self.boost_by = int(round(self.boost_kph))
-      return self.boost_by
+      return self._send_boost(now)
     return None
+
+  def _send_boost(self, now):
+    self.last_cmd_time = now
+    self.boost_seen, self.boost_tries = False, 1
+    self.boost_by = int(round(self.boost_kph))
+    return self.boost_by
+
+  def _repeat_boost(self, inp):
+    """cruise.py takes the command only in a frame with all sensors and no brake, and then forgets it: ask again while
+    the set speed is still the driver's own one. Once it was raised, whatever lowers it again wins."""
+    if not self.boost_active:
+      return None
+    self.boost_seen |= inp.v_cruise_kph >= self.original_kph + self.boost_by - SET_SPEED_TOLERANCE_KPH
+    if (self.boost_seen or self.restore_pending or self.boost_tries >= BOOST_TRIES or self.boost_ok_since is None or
+        inp.now - self.last_cmd_time < BOOST_REPEAT_S or not inp.active or inp.brake_pressed or not self._can_command(inp) or
+        abs(inp.v_cruise_kph - self.original_kph) > SET_SPEED_TOLERANCE_KPH or self.lane != "NONE"):
+      return None
+    self.last_cmd_time = inp.now
+    self.boost_tries += 1
+    return self.boost_by
 
   def _driver_kph(self, inp):
     """The driver's own set speed, which we come back to."""
@@ -705,9 +727,11 @@ class AutoOvertake:
     """What the set speed does during the pass: the added speed, or what holds it down."""
     if self.limit_kph < self.shown_kph - SET_SPEED_TOLERANCE_KPH:
       return f"·제한{self.limit_kph:.0f}"
+    if self.boost_kph <= 0:
+      return "·+0"  # the setting
     if self.boost_active:
-      return f"·+{self.boost_by}"
-    return "·단속구간" if self.boost_kph > 0 and self.in_zone else ""
+      return f"·+{self.boost_by}" if self.boost_seen else "·가속대기"
+    return "·단속구간" if self.in_zone else ""
 
   def wait_note(self, inp):
     """Why a requested change has not begun to signal yet, "" as long as there is nothing unusual."""
@@ -844,6 +868,8 @@ class AutoOvertake:
       self.restore_pending = True
     if boost_cmd is None:
       boost_cmd = self._update_restore(inp)
+    if boost_cmd is None:
+      boost_cmd = self._repeat_boost(inp)
     return OvertakeOutput(lane=self.lane, boost_kph=boost_cmd, status=self.state)
 
   def _side_block_reason(self, inp, side):
@@ -1204,8 +1230,7 @@ class AutoOvertake:
       # A set speed the driver changed during the lane change wins over the boost.
       if abs(inp.v_cruise_kph - self.original_kph) <= SET_SPEED_TOLERANCE_KPH:
         self.boost_active = True
-        self.last_cmd_time = now
-        boost_cmd = self.boost_by = int(round(self.boost_kph))
+        boost_cmd = self._send_boost(now)
     # Where a limit lasts, the cars on the right drive as fast as we may: waiting to leave them behind would never end.
     own_kph = self._driver_kph(inp)
     limit_kph = inp.limit_kph if now - self.unlimited_at >= LIMIT_LASTS_S else own_kph
