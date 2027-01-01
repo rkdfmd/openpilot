@@ -1,0 +1,2 @@
+# The device library is checked by hash; keep its exact bytes.
+** -diff -merge -text
