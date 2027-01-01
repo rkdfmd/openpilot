@@ -1183,9 +1183,26 @@ def test_passed_car_falling_back_does_not_hold_the_return():
   ao, inp = passing_with_lines()
   _, _, inp = run(ao, replace(inp, right_rear_d=24.9), 0.1)
   _, _, inp = run(ao, replace(inp, right_leads=()), 2.0)
-  for i in range(200):
+  for i in range(60):
     out, _, inp = run(ao, replace(inp, right_rear_d=round(min(24.9, 8.0 + 0.15 * i), 1)), DT)
-  assert out.lane == "RIGHT"
+    if out.lane == "RIGHT":
+      break
+  assert out.lane == "RIGHT" and 13.0 <= inp.right_rear_d < 16.0  # not the whole return delay on top
+
+
+def test_a_car_that_stays_close_behind_gets_the_whole_return_delay():
+  ao, inp = passing_with_lines()
+  _, _, inp = run(ao, replace(inp, right_rear_d=24.9), 0.1)
+  _, _, inp = run(ao, replace(inp, right_leads=()), 2.0)
+  _, _, inp = run(ao, replace(inp, right_rear_d=10.0), 0.3)
+  times = []
+  for i in range(400):  # 0.4 m/s slower than us
+    out, _, inp = run(ao, replace(inp, right_rear_d=round(10.0 + 0.02 * i, 2)), DT)
+    if out.lane == "RIGHT":
+      times.append(i * DT)
+      break
+    assert not ao.falling_back.sure
+  assert times and inp.right_rear_d >= 15.0
 
 
 def test_no_pull_out_far_below_the_set_speed():

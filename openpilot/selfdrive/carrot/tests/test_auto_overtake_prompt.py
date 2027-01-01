@@ -142,7 +142,7 @@ class TestReturnWithAHiddenLine:
     side = self.helper.right
     side.lane_line_info_raw, side.dist_to_edge = 10, 6.0
     side.lane_change_available = side.lane_change_available_geom = side.side_object_detected = False
-    side.bsd_hold_counter = 0
+    side.bsd_hold_counter, side.bsd_detected_now = 0, False
     self.helper.overtake_home = int(HOME_LANE_S / DT_MDL)
     self.model = NS(roadEdgeStds=[0.2, 0.2])
 
@@ -153,11 +153,17 @@ class TestReturnWithAHiddenLine:
   def test_returns(self):
     assert self.allowed()
 
-  @pytest.mark.parametrize("name, value", [("side_object_detected", True), ("bsd_hold_counter", 5), ("lane_line_info_raw", 11),
+  @pytest.mark.parametrize("name, value", [("side_object_detected", True), ("lane_line_info_raw", 11),
                                            ("lane_line_info_raw", 20), ("lane_line_info_raw", 0), ("dist_to_edge", 1.5)])
   def test_never_past_a_car_a_line_or_the_edge(self, name, value):
     setattr(self.helper.right, name, value)
     assert not self.allowed()
+
+  @pytest.mark.parametrize("arg, lit, expected", [("RIGHT", False, True), ("RIGHT", True, False), ("RIGHT_NOW", False, False)])
+  def test_only_the_memory_of_the_blind_spot_is_dropped(self, arg, lit, expected):
+    side, self.carrot.carrotArg = self.helper.right, arg
+    side.bsd_hold_counter, side.bsd_detected_now = 20, lit
+    assert self.allowed() is expected
 
   @pytest.mark.parametrize("frames, arg", [(0, "RIGHT"), (1000, "LEFT"), (1000, "NONE")])
   def test_only_for_the_return_after_a_pass(self, frames, arg):

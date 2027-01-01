@@ -81,16 +81,22 @@ class AutoOvertakeDesireMixin:
   def _overtake_geometry(self, modeldata, carrotMan):
     """Every frame after the lane geometry. The car passed hides the outer line of the lane that we return to, and the
     model then sees no lane there: the change waited for it until it timed out. The camera of the car still shows the
-    white dashed line, and we have just come from that lane. Every car and blind-spot check stays."""
+    white dashed line, and we have just come from that lane. Every car and blind-spot check stays.
+
+    The blind spot is also remembered for a while after it got dark. That car is the one just passed, and the return is only
+    requested once it has measurably fallen back or the return delay is over: then it does not hold the indicator any more."""
     self.overtake_home = max(0, self.overtake_home - 1)
     side = self.right
     if not (self.overtake_home and self._overtake_requested(carrotMan) and carrotMan.carrotArg != "LEFT" and
-            side.lane_line_info_raw in (10, 15) and not side.lane_change_available_geom):
+            side.lane_line_info_raw in (10, 15)):
       return
-    stds = list(modeldata.roadEdgeStds)
-    if len(stds) == 2 and stds[1] <= EDGE_STD_MAX and side.dist_to_edge < LANE_MIN_M:
-      return
-    side.lane_change_available_geom = True
+    if not side.lane_change_available_geom:
+      stds = list(modeldata.roadEdgeStds)
+      if len(stds) == 2 and stds[1] <= EDGE_STD_MAX and side.dist_to_edge < LANE_MIN_M:
+        return
+      side.lane_change_available_geom = True
+    if not side.bsd_detected_now and carrotMan.carrotArg == "RIGHT":
+      side.bsd_hold_counter = 0
     side.lane_change_available = not side.side_object_detected and (side.bsd_hold_counter == 0 or self.laneChangeBsd < 0)
 
   def _right_atc_ready(self, side, opening, inputs_clear, dashed_ready):

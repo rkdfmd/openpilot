@@ -27,7 +27,7 @@ from collections import deque
 from dataclasses import dataclass, field
 
 from openpilot.selfdrive.carrot.auto_overtake_lane import LanePosition, RightLane
-from openpilot.selfdrive.carrot.auto_overtake_tracks import PassedCar, TargetCar
+from openpilot.selfdrive.carrot.auto_overtake_tracks import FallingBack, PassedCar, TargetCar
 from openpilot.selfdrive.carrot.auto_overtake_line import UNCLEAR, LineColour
 from openpilot.selfdrive.controls.lib.desire_lib.hidden_car import STEADY_LIMIT_S, HiddenCar
 from openpilot.selfdrive.controls.lib.desire_lib.side_guard import close_corner, close_track
@@ -103,6 +103,7 @@ SPEED_EDGE_KPH = 2.0            # following a car at exactly such a limit must n
 RIGHT_BOOST_S = 20.0            # a raised speed after a move right, until the car on the left is behind us
 RIGHT_BOOST_CLEAR_S = 1.5       # nobody left to pass there
 WAIT_NOTE_S = 1.5               # a change that has not begun to signal by then says why
+RETURN_QUICK_CONFIRM_S = 0.5    # the same for a return in front of a car that measurably falls back
 READY_CONFIRM_S = 1.0           # green "ready" text this long before the request, every gate open; the last part of sustain_s behind the lead
 SET_SPEED_TOLERANCE_KPH = 1.5
 LEFT_LANE_PROB_MIN = 0.5
@@ -295,6 +296,7 @@ class AutoOvertake:
     self.right_wait_since = None
     self.passed_car = PassedCar()
     self.target = TargetCar()
+    self.falling_back = FallingBack()
     self.line = {side: LineColour() for side in SIDE_NAMES}
     self.beside = {side: HiddenCar(STEADY_LIMIT_S) for side in SIDE_NAMES}
     self.right_of_home = 0        # lanes we moved right of the driver's lane: from there one change left is no pass
@@ -405,6 +407,7 @@ class AutoOvertake:
   def _enter_passing(self, now):
     self._set_lane("NONE" if self.lane != "ABORT" else "ABORT", now)
     self._enter(PASSING, now)
+    self.falling_back.reset()
     self.right_bsd_seen = False
     self.passed = False
     self.right_track_d = None
@@ -1230,6 +1233,10 @@ class AutoOvertake:
     if slow_d is not None:
       self.passed = self.right_bsd_seen = False  # the sensors beside us showed another car
     self.right_seen |= inp.right_bsd or bool(inp.right_leads)
+    behind = self.target.gap is None or self.target.gap < -ALONGSIDE_M
+    self.falling_back.update(now, inp.v_ego, inp.right_bsd, self.right_rear_max >= REAR_WORKS_M, self.right_rear_track,
+                             self.target.speed if behind else 0.0)
+    quick = self.passed and self.falling_back.sure
     occupied = inp.occupied("right")
     hidden = self.beside["right"].hidden
     beyond = self._target_beyond(now)
@@ -1266,7 +1273,7 @@ class AutoOvertake:
     elif self.clear_since is None:
       self.clear_since = now
     clear_time = now - self.clear_since if self.clear_since is not None else 0.0
-    left = 0.0 if emergency else round(self.return_delay_s - READY_CONFIRM_S - clear_time, 3)
+    left = 0.0 if emergency or quick else round(self.return_delay_s - READY_CONFIRM_S - clear_time, 3)
     retry = self.return_retry_at - now
     self.return_reason = next((reason for ok, reason in (
       (inp.radar_ok, "레이더정보없음"),
@@ -1276,7 +1283,7 @@ class AutoOvertake:
       (inp.bsd_ok, "BSD정보없음"),
       (not inp.right_bsd, "오른쪽BSD"),
       (not hidden, "오른쪽옆차확인"),
-      (not (self._right_rear_car(inp, RIGHT_REAR_START_M if self.cond_since is None else RIGHT_REAR_HOLD_M) or self._right_rear_closing()), "오른쪽뒤차"),
+      (not (self._right_rear_car(inp, RIGHT_REAR_START_M if self.cond_since is None and not quick else RIGHT_REAR_HOLD_M) or self._right_rear_closing()), "오른쪽뒤차"),
       (emergency or not self._home_ends(inp), f"오른쪽차로끝{inp.home_end_m:.0f}m"),
       (front_clear, f"느린차{blocker or 0:.0f}m" if slower and not give_up else "오른쪽차량"),
       (not occupied, "오른쪽옆차확인"),
@@ -1295,7 +1302,7 @@ class AutoOvertake:
         self.restore_pending = True  # there is only room without the raised set speed
       if self.cond_since is None:
         self.cond_since = now
-      confirm = 0.0 if emergency else READY_CONFIRM_S
+      confirm = 0.0 if emergency else RETURN_QUICK_CONFIRM_S if quick else READY_CONFIRM_S
       if now - self.cond_since >= confirm and boost_cmd is None and self._can_command(inp):
         self.pass_time = self.state_time
         self._enter(CHANGE_RIGHT, now)

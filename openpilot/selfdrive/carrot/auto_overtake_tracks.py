@@ -95,6 +95,61 @@ class PassedCar:
       self.gap, self.speed = 0.0, v_ego + before[1]
 
 
+class FallingBack:
+  """The car that we have passed measurably drops back: then there is nothing to wait for before the return.
+
+  Measured by the rear corner distance. A car without a usable one only tells when its blind spot gets dark: from there the
+  distance follows from the speed that the front radar measured, less what the passed car may have gained since.
+  """
+  START_M = 13.0       # a car nearer than 12 m counts as beside us
+  SURE_S = 0.2         # the distance is noisy: once sure, only a car that really comes nearer again ends it
+  UNSURE_S = 0.5
+  WAY_S = 4.0          # text, three flashes and the way to the line
+  ROOM_S = 0.8         # so far in front of it, in its driving time
+  ROOM_MIN_M = 20.0
+  TREND_MIN_S = 0.25
+  DARK_M = 3.0         # behind our car when the blind spot lets go of it
+  GAIN_MPS = 1.0
+
+  def __init__(self):
+    self.reset()
+
+  def reset(self):
+    self.sure = False
+    self.changing_since = None
+    self.dark_since = None
+    self.beside = False      # the blind spot has shown it
+
+  def update(self, now, v_ego, bsd, rear_works, track, speed):
+    """track: (time, distance) of the nearest car behind in that lane; speed: of the passed car, by the front radar."""
+    if bsd or not math.isfinite(v_ego):
+      self.reset()
+      self.beside = bsd
+      return
+    if self.dark_since is None:
+      self.dark_since = now
+    if rear_works:
+      if not track or track[-1][0] - track[0][0] < self.TREND_MIN_S:
+        return  # out of its range, or too short: as before
+      distance, rate = track[-1][1], (track[-1][1] - track[0][1]) / (track[-1][0] - track[0][0])
+    elif self.beside and math.isfinite(speed) and speed > 0.0:
+      rate = v_ego - speed - self.GAIN_MPS
+      distance = self.DARK_M + rate * (now - self.dark_since)
+    else:
+      return
+    if self.sure:
+      change = rate < 0.0 or distance < self.START_M - 1.0
+    else:
+      change = rate > 0.0 and distance >= self.START_M and distance + rate * self.WAY_S >= max(self.ROOM_MIN_M, v_ego * self.ROOM_S)
+    if not change:
+      self.changing_since = None
+      return
+    if self.changing_since is None:
+      self.changing_since = now
+    if now - self.changing_since >= (self.UNSURE_S if self.sure else self.SURE_S) - 1e-6:
+      self.sure, self.changing_since = not self.sure, None
+
+
 class TargetCar:
   """The slower car that a pass is for, followed from the pull-out on.
 
