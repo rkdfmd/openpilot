@@ -17,6 +17,7 @@ from openpilot.selfdrive.carrot.auto_overtake_tracks import ONCOMING_SPEED, side
 from openpilot.selfdrive.carrot.auto_overtake_road import RightLaneAhead
 from openpilot.selfdrive.carrot.lane_guide_serv import LaneGuideServMixin
 from openpilot.selfdrive.carrot.signal_road_policy import navi_motorway
+from openpilot.selfdrive.controls.lib.desire_lib.roadside import cars_beside
 from openpilot.selfdrive.controls.lib.desire_lib.side_guard import sensor_fault, side_warning
 
 OVERTAKE_EXIT_GUARD_M = 2000.0
@@ -26,6 +27,10 @@ NEXT_LANE_MAX_M = 5.5
 CENTER_OFFSET_M = 1.0
 RIGHT_LANE_LOOK_M = 50.0  # the outer line is too uncertain farther ahead
 SWITCH_SHOW_S = 4.0
+# The app announces a camera kilometres ahead. Until it is this close it is no reason to pass without the added speed:
+# the slowdown for the camera itself has its own distance and always wins.
+CAMERA_NEAR_M = 500.0
+IN_SECTION = (3, 4, 100, 101)  # xSpdType: section control, or right at the camera
 RATIO_MIN_MPS = 8.0       # cars report 1.0 when they (almost) stand
 RATIO_FILTER = 0.01       # 5 s at 20 Hz
 OVERTAKE_DISABLED = (False, 5, 5, 10, 3, 0, False)
@@ -100,9 +105,10 @@ class AutoOvertakeServMixin(LaneGuideServMixin):
   def update_auto_overtake(self, sm, CS, now, highway, legacy_sdi_active, rear_camera_holding, limit_kph=math.inf):
     """Called once per update_navi frame, right before _update_cmd()."""
     enforcement = bool(
-      (legacy_sdi_active and self.xSpdType != 22) or rear_camera_holding or
+      (legacy_sdi_active and self.xSpdType != 22 and (self.xSpdType in IN_SECTION or self.xSpdDist <= CAMERA_NEAR_M)) or
+      rear_camera_holding or
       (CS is not None and not self.external_navigation_active and
-       ((CS.speedLimit > 0 and CS.speedLimitDistance > 0) or getattr(CS, "vehicleNaviSectionActive", False))))
+       ((CS.speedLimit > 0 and 0 < CS.speedLimitDistance <= CAMERA_NEAR_M) or getattr(CS, "vehicleNaviSectionActive", False))))
     # "fork right prepare" is published for the next guidance at any distance, even 40 km ahead: only the executing
     # ATC types count here, and the distance decides the rest.
     atc_executing = "prepare" not in self.atcType and ("left" in self.atcType or "right" in self.atcType)
@@ -162,7 +168,7 @@ class AutoOvertakeServMixin(LaneGuideServMixin):
       self._overtake_write("BOOST", str(int(out.boost_kph)))
     self.overtake_status = out.status
     said = self.debugText
-    self._show_overtake(ao, out, now)
+    self._show_overtake(ao, out, now, ao.wait_note(inp))
     if guiding:
       self.lane_guide_atc(now, inp)
       if out.status == "idle":
@@ -176,19 +182,23 @@ class AutoOvertakeServMixin(LaneGuideServMixin):
       road = self.right_lane_ahead.update(now, CS.vehicleNaviExitPoints, sm['modelV2'], getattr(self, "lane_guide_points", ()),
                                           getattr(self, "lane_guide_driven", 0.0), ego.right.low if ego is not None else 0)
       inp.right_end_m, inp.home_end_m = road.end_m, road.home_end_m
+      if inp.lane == 0 and ego is not None and 0 < inp.lane_count <= ego.left.low + 1:
+        inp.lane = inp.lane_count  # so many lanes to our left that this is the last one
     except (AttributeError, IndexError, KeyError, TypeError, ValueError):
       pass  # no more than advice: the other checks of the right lane remain
 
-  def _show_overtake(self, ao, out, now):
+  def _show_overtake(self, ao, out, now, waiting_for=""):
     if now - self.overtake_switch_time < SWITCH_SHOW_S:
       self.debugText += f" 자동추월:{'켜짐' if ao.switched_on else '꺼짐'}"
     elif out.status == "pass" and ao.return_reason is not None:
       waiting = "추월중" if ao.return_reason.startswith("느린차") else "복귀대기"
       self.debugText += f" {waiting}:{ao.return_reason}{ao.speed_note}" if ao.return_reason else " 복귀준비"
+    elif waiting_for:
+      self.debugText += f" {'복귀' if out.status == 'right' else '추월'}대기:{waiting_for}"
     elif out.status != "idle":
       self.debugText += f" OT:{out.status}"
     elif now < ao.ended_until and ao.ended_reason:
-      self.debugText += f" 추월{'완료' if ao.last_event in DONE_LABELS else '종료'}:{ao.ended_reason}"
+      self.debugText += f" 추월{'완료' if ao.last_event in DONE_LABELS else '종료'}:{ao.ended_reason}{ao.speed_note if ao.right_boost else ''}"
     elif ao.enabled and ao.block_reason != REASON_NO_SLOW_LEAD:
       # Held up by a slower lead: show which gate is closed, next to the road name.
       reason = ao.block_reason
@@ -212,8 +222,8 @@ class AutoOvertakeServMixin(LaneGuideServMixin):
     if CS is None:
       return OvertakeInput(now=now)
     cc = sm['carControl']
-    radar = sm['radarState']
     model = sm['modelV2']
+    radar = cars_beside(sm['radarState'], CS.vEgo, model)
 
     def current(key):
       return sm.alive[key] and sm.valid[key] and 0 <= now - sm.recv_time[key] < .35

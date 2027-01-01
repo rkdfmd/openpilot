@@ -272,6 +272,8 @@ Route geometry checks small isolated kinks against a wider section and plans bra
 
 Once a flashing pattern is recognized, the planner filters stale stop predictions in both phases. It cannot distinguish lamp colors and may slow initially.
 
+In tunnels and underpasses, red lamps can look like a traffic light. To avoid braking for them, the car slows only when the prediction to stop lasts for 1.5 s. A tunnel is recognised from the stock navigation, TMAP's road name and its satellite reception; without this information the rule does not apply. A light right behind a tunnel is noticed that much later, so be ready to brake.
+
 <a id="vnavi"></a>
 ### Stock Navi (vNAVI) — 12 top-level + 5 cancel-detail settings
 
@@ -511,6 +513,7 @@ Open Settings → Display → Brightness & View. The two choices work independen
 - **Onroad Graphics** (`CarrotUiRenderer`) defaults to Modern (`1`). Modern changes the layout of speed, lead distance, lanes, turn guidance and alerts. Home and Settings stay the same.
   - If Modern is selected and no matching library is available, the device builds one at startup. Downloading missing Rust tools takes about 100 MB and can delay startup.
   - If the build fails, the device tries a compatible earlier version of Modern. The UI falls back to Legacy if Modern cannot start.
+  - Only after the power went off within 5 minutes of Modern appearing three times in a row does the next boot use Legacy, and the boot after that tries Modern again. If Modern stops during a drive, it is started once more.
 - **Carrot Web Version** (`CarrotWebMode`) defaults to Modern (`1`) on the standard external web service on comma 3, 3X and 4. See [connection and recovery](carrot-web.md#web-version).
 
 Check the display, alerts and touch response while parked. To switch back, select `0` for the affected option and reboot.

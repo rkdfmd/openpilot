@@ -50,6 +50,20 @@ SHORT_DARK_FRAMES = 4      # shorter ones are noise
 STEADY_FRAMES = 30         # longer than any flash: this is a red light, also if it gets lost later
 FORGET_FRAMES = 60
 SAY_FRAMES = 18            # "stopping" is said once the stop is certain
+TUNNEL_FRAMES = 30         # rows of red tail lights and lane lamps in a tunnel look like a light for a moment
+TUNNEL_NAMES = ("터널", "지하차도", "tunnel", "Tunnel")
+
+
+def in_tunnel(sm):
+  """In a tunnel, as the car's navigation or the phone tells: by its flag, the road name or a position without satellites."""
+  try:
+    if sm.valid['carState'] and sm['carState'].naviTunnel:
+      return True
+    if sm.alive['carrotMan'] and sm.valid['carrotMan'] and any(name in sm['carrotMan'].szPosRoadName for name in TUNNEL_NAMES):
+      return True
+    return bool(sm.alive['carrotNavi'] and sm.valid['carrotNavi'] and sm['carrotNavi'].connected and sm['carrotNavi'].vehicle.virtualGps)
+  except (AttributeError, KeyError, TypeError):
+    return False
 
 
 class FlashWatch:
@@ -145,6 +159,8 @@ class RedLightWatch:
     self.said = False
     self.through_plan = False
     self.beyond = 0.
+    self.tunnel = False
+    self.tunnel_frames = 0
 
   distance_ratio = staticmethod(distance_ratio)
 
@@ -164,6 +180,11 @@ class RedLightWatch:
       if ignore and v0 > MIN_SPEED:
         self.frames, self.lead_goes_on = 0, False
         return False
+    full_stop = v_end < GO_MIN_SPEED and (v_plan is None or v_plan[-1] < GO_MIN_SPEED)
+    self.tunnel_frames = self.tunnel_frames + 1 if full_stop else 0
+    if self.tunnel and not stopping and v0 > MIN_SPEED and self.tunnel_frames < TUNNEL_FRAMES:
+      self.frames, self.lead_goes_on = 0, False
+      return False
     slow, end = (1., max(v0 * FULL_STOP_RATIO, 3.)) if stopping else (MIN_SPEED, v0 * FULL_STOP_RATIO)
     stops = (slow < v0 < MAX_SPEED and v_end < end and abs(side) < MAX_SIDE_M
              and 0. < stop_x < np.interp(kph, SPEED_BP_KPH, RANGE_M))

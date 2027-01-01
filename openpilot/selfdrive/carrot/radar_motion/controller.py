@@ -8,6 +8,7 @@ from collections.abc import Iterable
 from dataclasses import dataclass
 from typing import Any
 
+from openpilot.selfdrive.carrot.radar_motion.curve_side import beside_curve  # lfa2
 from openpilot.selfdrive.carrot.radar_motion.lead_dynamics import LEAD_ACCEL_TAU_S, LeadAccelTau
 from openpilot.selfdrive.carrot.radar_motion.lead_selection import (
   DPathLeadCandidate,
@@ -135,10 +136,16 @@ def _forced_scc_lateral_evidence(
   path: tuple[tuple[float, float], ...],
   vision: VisionLead | None,
   model: Any,
+  yaw_rate: float = 0.0,
 ) -> tuple[bool, bool]:
   """(beside_path, in_lane) for the SCC body that mode 3 would adopt unconditionally."""
   if _lane_change_active(model) and scc.v_lead < FORCED_SCC_LANE_CHANGE_KEEP_VLEAD_MPS:
     return False, True
+
+  def curved(point, d_rel, lines_alone=True):  # lfa2: straight ahead of us, but in the next lane of a curve
+    return not _lane_change_active(model) and beside_curve(
+      model, project_to_model_path(path, d_rel, point.y_rel).d_path, d_rel, point.y_rel,
+      scc.v_lead - scc.v_rel, yaw_rate, lines_alone)
   if (
     vision is not None
     and vision.probability >= FORCED_SCC_VISION_MIN_PROB
@@ -146,6 +153,7 @@ def _forced_scc_lateral_evidence(
       SCC_PHYSICAL_MATCH_MIN_DREL_M, scc.d_rel * SCC_PHYSICAL_MATCH_DREL_FRACTION,
     )
     and abs(vision.y_rel) <= FORCED_SCC_NEAR_PATH_M
+    and not curved(vision, vision.d_rel, False)  # lfa2: against the camera only a curve that we really drive counts
   ):
     return False, True
   supports = [
@@ -163,7 +171,8 @@ def _forced_scc_lateral_evidence(
     return False, False  # no physical match: SCC may be the only sensor on this car
   d_paths = [abs(project_to_model_path(path, point.d_rel, point.y_rel).d_path) for point in supports]
   # A noisy model path alone must not push a car out: the raw lateral has to agree.
-  if min(d_paths) < FORCED_SCC_NEAR_PATH_M or min(abs(point.y_rel) for point in supports) < FORCED_SCC_NEAR_PATH_M:
+  if min(d_paths) < FORCED_SCC_NEAR_PATH_M or any(
+      abs(point.y_rel) < FORCED_SCC_NEAR_PATH_M and not curved(point, point.d_rel) for point in supports):  # lfa2
     return False, True
   # Front and corner on different bodies: reject only if both are clearly beside the path.
   agree = len(supports) < 2 or abs(supports[0].y_rel - supports[1].y_rel) <= SCC_CORNER_MATCH_MAX_YREL_DELTA_M
@@ -800,6 +809,7 @@ class DPathRadarController:
     vision: VisionLead | None,
     model: Any,
     time_s: float,
+    yaw_rate: float = 0.0,
   ) -> bool:
     """Mode 3: refuse a beside-path SCC body; hold the refusal briefly through support dropouts."""
     # SCC commonly reuses track ID 0 for different cars. A distance/speed jump
@@ -818,7 +828,7 @@ class DPathRadarController:
     if not continuous:
       self.forced_scc_rejected_s = None
     self._forced_scc_previous = (time_s, scc)
-    beside, in_lane = _forced_scc_lateral_evidence(scc, points, path, vision, model)
+    beside, in_lane = _forced_scc_lateral_evidence(scc, points, path, vision, model, yaw_rate)
     if in_lane:
       self.forced_scc_rejected_s = None
       return False
@@ -1063,7 +1073,7 @@ class DPathRadarController:
       # Mode 3 tries front-radar/vision first, then SCC unless physical lateral
       # evidence identifies an adjacent car. Vision remains the final fallback.
       primary_match = unconditional_scc_match(points)
-      if primary_match is not None and self._reject_forced_scc(primary_match.point, points, path, vision, model, time_s):
+      if primary_match is not None and self._reject_forced_scc(primary_match.point, points, path, vision, model, time_s, yaw_rate_rad_s):
         primary_match = None
       elif primary_match is None:
         self.forced_scc_rejected_s = None

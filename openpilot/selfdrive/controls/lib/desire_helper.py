@@ -542,7 +542,7 @@ class DesireHelper(AutoOvertakeDesireMixin):
              carstate_updated=True, indicator_valid=False, indicator_curvature=None, assistant_valid=False, turn_hold_allowed=False, turn_pose=None,
              indicator_yaw_rate=None, atc_valid=False, turn_navigation=None, turn_map_valid=False, indicator_settings=None, post_timing=None):
     self.frame += 1
-    self._overtake_inputs(atc_valid, carstate, radarState)  # lfa2 AutoOvertake
+    self._overtake_inputs(atc_valid, carstate, radarState, modeldata)  # lfa2 AutoOvertake
     self._update_params_periodic(indicator_settings)
     if self.kick_supported and carstate_updated:
       stamp = getattr(carstate, 'kickIndicatorMaskMonoTime', 0) / 1e9
@@ -599,7 +599,8 @@ class DesireHelper(AutoOvertakeDesireMixin):
 
     self.desireLog = ""
     # per-side compute (좌/우 모두)
-    self._process_sides(carstate, modeldata, radarState)
+    self._process_sides(carstate, modeldata, self._overtake_view(carrotMan, radarState))  # lfa2
+    self._overtake_geometry(modeldata, carrotMan)  # lfa2 AutoOvertake
     if trailer_maneuver_blocked:
       self.left.lane_change_available = False
       self.right.lane_change_available = False

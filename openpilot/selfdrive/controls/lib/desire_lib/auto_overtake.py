@@ -16,6 +16,7 @@ from openpilot.selfdrive.controls.lib.desire_lib.constants import (
   LaneChangeState, LaneChangeDirection, BLINKER_LEFT, BLINKER_RIGHT,
 )
 from openpilot.selfdrive.controls.lib.desire_lib.hidden_car import HiddenCar
+from openpilot.selfdrive.controls.lib.desire_lib.roadside import cars_beside
 from openpilot.selfdrive.controls.lib.desire_lib.side_guard import side_veto
 
 
@@ -26,6 +27,9 @@ MIN_LIT_FRAMES = 2      # shorter lamp glitches are not flashes
 SHOULDER_MAX_M = 4.0    # a wider space beside us is more than a hard shoulder
 SHOULDER_GROWTH_M = 0.8
 SHOULDER_TAU_S = 2.0
+HOME_LANE_S = 600.0     # the lane that a pass has left is still there this much later
+EDGE_STD_MAX = 0.4      # a road edge that the model is sure of
+LANE_MIN_M = 2.5
 
 
 def _dashed(side):
@@ -42,13 +46,14 @@ class AutoOvertakeDesireMixin:
   overtake_armed = False        # carrot_lane_change_count was armed by an AutoOvertake request
   beside = None                 # (left, right) HiddenCar
   nudge = 0.0                   # the driver steers: positive to the left
+  overtake_home = 0             # frames left in which a request to the right is the return to the lane that the pass left
   shoulder_m = None             # from our right line to the edge of the road while there is no lane
 
-  def _overtake_inputs(self, atc_valid, carstate, radarState):
+  def _overtake_inputs(self, atc_valid, carstate, radarState, modeldata=None):
     """Every frame, before the lane change logic."""
     self.carrot_fresh = bool(atc_valid)
     self.overtake_car = carstate
-    self.overtake_radar = radarState
+    self.overtake_radar = radarState = cars_beside(radarState, getattr(carstate, "vEgo", 0.0), modeldata)
     self.nudge = getattr(carstate, "steeringTorque", 0.0) if getattr(carstate, "steeringPressed", False) else 0.0
     self._watch_shoulder(self.right)
     if self.beside is None:
@@ -68,6 +73,25 @@ class AutoOvertakeDesireMixin:
                    float(getattr(carstate, name + "LongDist", 0.0)), ahead, self.carrot_fresh)
     except (AttributeError, TypeError, ValueError):
       self.beside = None  # unreadable: the checks of DesireHelper itself remain
+
+  def _overtake_view(self, carrotMan, radarState):
+    """What the side checks of this frame look at: only for our own changes without the guard rails."""
+    return self.overtake_radar if self._overtake_requested(carrotMan) or self.overtake_lane_change or self.route_lane_change else radarState
+
+  def _overtake_geometry(self, modeldata, carrotMan):
+    """Every frame after the lane geometry. The car passed hides the outer line of the lane that we return to, and the
+    model then sees no lane there: the change waited for it until it timed out. The camera of the car still shows the
+    white dashed line, and we have just come from that lane. Every car and blind-spot check stays."""
+    self.overtake_home = max(0, self.overtake_home - 1)
+    side = self.right
+    if not (self.overtake_home and self._overtake_requested(carrotMan) and carrotMan.carrotArg != "LEFT" and
+            side.lane_line_info_raw in (10, 15) and not side.lane_change_available_geom):
+      return
+    stds = list(modeldata.roadEdgeStds)
+    if len(stds) == 2 and stds[1] <= EDGE_STD_MAX and side.dist_to_edge < LANE_MIN_M:
+      return
+    side.lane_change_available_geom = True
+    side.lane_change_available = not side.side_object_detected and (side.bsd_hold_counter == 0 or self.laneChangeBsd < 0)
 
   def _right_atc_ready(self, side, opening, inputs_clear, dashed_ready):
     # Losing a marking (11 -> 0) can look like a dashed edge. Require an actual opening.
@@ -192,6 +216,8 @@ class AutoOvertakeDesireMixin:
   def _overtake_start(self, driver_enabled, carrotMan, route=False):
     self.overtake_lane_change = not driver_enabled and self._overtake_requested(carrotMan)
     self.route_lane_change = route and not self.overtake_lane_change
+    passing = self.overtake_lane_change and self.lane_change_direction == LaneChangeDirection.left
+    self.overtake_home = int(HOME_LANE_S / DT_MDL) if passing else 0
 
   def _overtake_cancel(self, carstate, carrotMan, since_crossing):
     """Cancel an AutoOvertake change before the car crosses the line: the target blind spot lights, or carrot_serv

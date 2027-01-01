@@ -362,10 +362,10 @@ def test_side_lost_while_the_indicator_flashes_looks_at_the_other_one_at_once():
   until(ao, replace(inp, lc_state=LC_OFF, lc_dir="none"), "RIGHT", 8.0)
 
 
-def test_status_names_the_right_side_too_when_its_line_is_not_dashed():
+def test_status_does_not_speak_of_a_right_side_that_cannot_be_used():
   ao = make()
   out, _, _ = run(ao, replace(drive(ao), **SLOW_LEAD, left_leads=((60.0, -1.0),), right_line_raw=11), 6.0)
-  assert out.lane == "NONE" and ao.block_reason == "왼쪽차로느림·오른쪽점선아님"
+  assert out.lane == "NONE" and ao.block_reason == "왼쪽차로느림"
 
 
 def test_after_the_driver_braked_neither_side_is_tried_soon():
@@ -402,7 +402,7 @@ def test_another_side_is_announced_for_the_whole_time_as_well():
   inp = replace(drive(ao), **SLOW_LEAD)
   out, _, inp = run(ao, inp, 4.5)
   assert ao.block_reason == "" and ao.side == "right"
-  out, _, inp = run(ao, replace(inp, right_cars=((60.0, 0.0),)), 2.6)
+  out, _, inp = run(ao, replace(inp, right_cars=((60.0, 0.0),)), 1.6)
   assert out.lane == "NONE" and ao.side == "left"
   out, _, inp = run(ao, replace(inp, right_cars=()), 0.3)  # free again: the driver already looks to the left
   assert out.lane == "LEFT"

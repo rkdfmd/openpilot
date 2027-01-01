@@ -556,6 +556,7 @@ class CarrotPlanner:
 
   def update(self, sm, v_cruise_kph, mode, *, signal_observation=None, signal_context=None,
              start_observation=None, start_context=None, prepare_observation=None, prepare_context=None):
+    from openpilot.selfdrive.carrot.red_light_stop import in_tunnel  # lfa2
     from openpilot.selfdrive.carrot.signal_road_policy import signal_detection_suspended
     from openpilot.selfdrive.carrot.signal_assist import departed_signal_stop
     suspended = signal_detection_suspended(sm)
@@ -648,6 +649,7 @@ class CarrotPlanner:
       self.trafficState = TrafficState.off
       self.stopSignCount = self.startSignCount = 0
     else:
+      self.red_light.tunnel = in_tunnel(sm)  # lfa2
       self.check_model_stopping(v_cruise, v, v_ego, a_ego, x[-1], y, radarstate.leadOne.dRel if lead_detected else 1000,
                                 radarstate.leadOne)
 

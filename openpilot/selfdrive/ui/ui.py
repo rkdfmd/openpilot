@@ -25,6 +25,8 @@ if not native_requested():
 
 def main():
   from openpilot.selfdrive.ui.renderer_select import load_native
+  from openpilot.selfdrive.ui.renderer_retry import prepare  # lfa2
+  prepare()  # lfa2
   native = load_native()
   try:
     run(native)

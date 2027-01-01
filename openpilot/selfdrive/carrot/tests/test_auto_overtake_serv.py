@@ -1,5 +1,8 @@
 """CarrotServ glue of the lfa2 AutoOvertake feature, run against real cereal messages."""
 from types import SimpleNamespace
+
+import pytest
+
 from openpilot.cereal import log
 from openpilot.selfdrive.carrot.auto_overtake import AutoOvertake
 from openpilot.selfdrive.carrot.auto_overtake_serv import AutoOvertakeServMixin
@@ -138,6 +141,8 @@ class NaviState:
   atcType = ""
   xTurnInfo = 0
   xDistToTurn = 0
+  xSpdType = -1
+  xSpdDist = 0
 
 
 def test_enforcement_and_exit_guards():
@@ -156,6 +161,25 @@ def test_enforcement_and_exit_guards():
   s.atcType, s.xTurnInfo, s.xDistToTurn = "", 7, 1500
   s.update_auto_overtake(sm, cs, 1.0, True, True, False)
   assert seen == [(False, False), (True, False), (False, True), (True, True)]
+
+
+@pytest.mark.parametrize("kind, distance, near", [(1, 6000, False), (1, 501, False), (1, 500, True), (1, 30, True), (3, 9000, True), (4, 8000, True), (100, 0, True), (22, 50, False)])
+def test_only_a_near_camera_or_a_section_holds_the_added_speed(kind, distance, near):
+  seen = []
+
+  class S(NaviState, Serv):
+    def _update_auto_overtake(self, sm, CS, now, highway, enforcement, exit_near, limit_kph):
+      seen.append(enforcement)
+
+  cs, sm, _, _ = make_inputs()
+  s = S()
+  s.xSpdType, s.xSpdDist = kind, distance
+  s.update_auto_overtake(sm, cs, 1.0, True, True, False)
+  s.xSpdType, s.external_navigation_active = -1, False  # the same from the car's own navigation
+  if kind == 1:
+    cs.speedLimit, cs.speedLimitDistance = 100, distance
+  s.update_auto_overtake(sm, cs, 1.0, True, False, False)
+  assert seen == [near, near and kind == 1]
 
 
 def test_the_display_offset_reaches_the_decision():
@@ -179,7 +203,7 @@ def test_the_display_offset_reaches_the_decision():
 
 def test_the_navigation_limit_reaches_the_decision():
   """The lead drives 88 and the set speed is 100, but a section camera allows 90."""
-  for limit, reason in ((250, " 추월대기:앞차확인3초"), (90, "")):
+  for limit, reason in ((250, " 추월대기:앞차확인4초"), (90, "")):
     cs, sm, _, _ = make_inputs()
     s = type("S", (NaviState, Serv), {})()
     s.update_auto_overtake(sm, cs, 100.0, True, False, False, limit)
@@ -195,7 +219,7 @@ def test_block_reason_is_shown_only_behind_a_slow_lead():
     assert serv.carrotCmd == ""
     return serv.debugText
 
-  assert text() == " 추월대기:앞차확인3초"
+  assert text() == " 추월대기:앞차확인4초"
   assert text(highway=False) == " 추월대기:고속도로아님"
   assert text(exit_near=True) == " 추월대기:분기2km이내"
   assert text(lambda cs, rs: setattr(cs, 'leftLaneLine', 0)) == " 추월대기:차선정보없음"
@@ -456,7 +480,7 @@ def three_lanes(right_edge=5.4):
 
 def test_free_right_lane_first_through_the_command_slot():
   serv, cs, sm, _, mv, now = three_lanes()
-  now = run(serv, sm, cs, now, 70)
+  now = run(serv, sm, cs, now, 85)
   serv.debugText = ""
   now = run(serv, sm, cs, now, 1)
   assert serv.debugText == " 추월준비:오른쪽"

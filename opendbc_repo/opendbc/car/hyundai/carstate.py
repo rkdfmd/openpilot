@@ -3225,9 +3225,11 @@ class CarState(CarStateBase):
     tbt_pending = self._update_vehicle_navi_tbt(cp, ret, link_class)
     self._update_vehicle_navi_curve_output(ret, link_class, frw_info, hda_fresh, now_ns=now_ns, tbt_pending=tbt_pending)
     self._update_vehicle_navi_junction_output(ret, link_class, frw_info, hda_fresh)
+    ret.naviTunnel = bool(hda_fresh and self.hda_info_4a3 and self.hda_info_4a3.get("TunnelExist", 0) == 1)  # lfa2: 3 is "not available"
     if getattr(self, "lane_ends", None) is not None:  # lfa2
       self.lane_ends.update(cp, self.navi_segment_msg, self.navi_position_msg, self.totalDistance)
       ret.vehicleNaviExitPoints = list(ret.vehicleNaviExitPoints) + self.lane_ends.points(self.totalDistance)
+      ret.vehicleNaviLaneCount = getattr(ret, "vehicleNaviLaneCount", 0) or self.lane_ends.here
 
     self._sync_vehicle_navi_segment_road_class()
     segment_age = now_ns - self.vehicleNaviSegmentTimestamp

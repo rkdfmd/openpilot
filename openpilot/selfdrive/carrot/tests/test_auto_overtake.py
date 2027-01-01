@@ -524,7 +524,7 @@ def test_unlit_indicator_ends_the_attempt_and_is_named():
     assert ao.block_reason == reason
 
 
-def test_green_status_starts_two_seconds_after_a_solid_line():
+def test_green_status_starts_one_second_after_a_solid_line():
   ao = make()
   out, _, inp = run(ao, eligible(left_line_raw=11), 8.0)
   assert out.lane == "NONE" and ao.block_reason == "왼쪽차선11"
@@ -533,7 +533,7 @@ def test_green_status_starts_two_seconds_after_a_solid_line():
     out, _, inp = run(ao, inp, DT)
     assert ao.lane == "LEFT" or ao.block_reason == ""  # green until it starts
     frames += 1
-  assert 1.95 <= frames * DT <= 2.2
+  assert 0.95 <= frames * DT <= 1.2
 
 
 def test_green_status_is_not_shown_while_the_lead_time_is_counting():
@@ -542,7 +542,7 @@ def test_green_status_is_not_shown_while_the_lead_time_is_counting():
   assert ao.block_reason.startswith("앞차확인")
   _, _, inp = run(ao, replace(inp, lead_status=False), 0.6)
   out, _, _ = run(ao, replace(inp, lead_status=True), 2.8)  # a lost lead counts again from zero
-  assert out.lane == "NONE" and ao.block_reason == "앞차확인1초"
+  assert out.lane == "NONE" and ao.block_reason == "앞차확인2초"
 
 
 def drive_up(ao, lead_kph, v_kph=107.0, distance=200.0, until=("LEFT",), **kw):
@@ -557,7 +557,7 @@ def drive_up(ao, lead_kph, v_kph=107.0, distance=200.0, until=("LEFT",), **kw):
   return None
 
 
-@pytest.mark.parametrize("lead_kph,nearest,farthest", [(94.0, 90.0, 120.0), (85.0, 105.0, 135.0), (70.0, 90.0, 140.0)])
+@pytest.mark.parametrize("lead_kph,nearest,farthest", [(94.0, 90.0, 120.0), (85.0, 105.0, 140.0), (70.0, 90.0, 140.0)])
 def test_clearly_slower_car_is_passed_from_far_away(lead_kph, nearest, farthest):
   """The driver: below 95 km/h on the radar, start from far away instead of closing up first."""
   assert nearest < drive_up(make(), lead_kph) < farthest
@@ -658,7 +658,7 @@ def test_empty_right_lane_means_nothing_without_side_radar_or_with_a_car_ahead()
   assert ao.state == PASSING and out.lane == "NONE"
 
 
-def test_return_starts_two_seconds_after_a_solid_right_line():
+def test_return_starts_one_second_after_a_solid_right_line():
   ao, inp = in_left_lane(right_line_raw=11)
   _, inp = fall_back(ao, inp)
   out, _, inp = run(ao, inp, 1.0)
@@ -667,7 +667,7 @@ def test_return_starts_two_seconds_after_a_solid_right_line():
   assert out.lane == "NONE"
   out, _, inp = run(ao, replace(inp, right_line_raw=10), 0.1)
   assert out.lane == "NONE" and ao.return_reason == ""  # green
-  out, _, inp = run(ao, inp, 1.7)
+  out, _, inp = run(ao, inp, 0.7)
   assert out.lane == "NONE"
   out, _, _ = run(ao, inp, 0.4)
   assert out.lane == "RIGHT"
