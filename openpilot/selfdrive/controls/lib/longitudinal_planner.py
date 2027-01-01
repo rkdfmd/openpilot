@@ -190,7 +190,9 @@ class LongitudinalPlanner:
       accel_coast = ACCEL_MAX
 
     v_ego = sm['carState'].vEgo
-    v_cruise_kph = min(sm['carState'].vCruise, V_CRUISE_MAX)
+    # A non-finite set speed poisons the MPC trajectory even after the signal recovers.
+    set_speed = sm['carState'].vCruise
+    v_cruise_kph = min(set_speed if np.isfinite(set_speed) else max(0., v_ego * CV.MS_TO_KPH), V_CRUISE_MAX)
 
     self.v_cruise_kph = carrot.update(sm, v_cruise_kph, self.mpc.mode)
     self.mpc.mode = carrot.mode
@@ -327,6 +329,7 @@ class LongitudinalPlanner:
       personality=sm['selfdriveState'].personality,
       prev_accel_constraint=prev_accel_constraint,
       jerk_factor=carrot.jerk_factor,
+      force_slow_decel=force_slow_decel and not reset_state,
       a_change_cost_starting=carrot.aChangeCostStarting,
       lead_accel_response_enabled=lead_accel_response_enabled,
       rolling_relief=rolling_relief,

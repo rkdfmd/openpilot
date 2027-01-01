@@ -16,20 +16,34 @@ CLEAR_NS = 5_000_000_000   # a radar that comes and goes is no radar
 class RadarBlocked:
   def __init__(self):
     self.since = None
-    self.last_bad = None
+    self.good_since = self.last_update = None
+    self.cluster_fault = False
     self.blocked = False
 
   def update(self, camera, now):
     scc = fresh_values(camera, "SCC_CONTROL", 0x1A0, 32, now)
     cluster = fresh_values(camera, "CCNC_0x162", 0x162, 32, now, 500_000_000)
-    bad = (scc is not None and int(scc["SysFailState"]) in FAILED or
-           cluster is not None and (int(cluster["FAULT_SCC"]) == SCC_RADAR_BLOCKED or int(cluster["FAULT_FSS"]) == FSS_RADAR_BLOCKED))
+    cluster_bad = cluster is not None and (int(cluster["FAULT_SCC"]) == SCC_RADAR_BLOCKED or
+                                          int(cluster["FAULT_FSS"]) == FSS_RADAR_BLOCKED)
+    bad = cluster_bad or (scc is not None and int(scc["SysFailState"]) in FAILED)
+    # Time without observations cannot confirm a fault or clear a latched one.
+    if self.last_update is None or not 0 <= now - self.last_update <= 150_000_000:
+      self.since = self.good_since = None
+    self.last_update = now
     if bad:
+      self.good_since = None
       self.since = now if self.since is None else self.since
-      self.last_bad = now
       self.blocked |= now - self.since >= CONFIRM_NS
-    elif scc is not None:       # silence is no proof that it works again
+      self.cluster_fault |= self.blocked and cluster_bad
+    else:
       self.since = None
-      if self.last_bad is not None and now - self.last_bad >= CLEAR_NS:
-        self.blocked, self.last_bad = False, None
+      # The cluster is optional. If it reported the blockage, require its
+      # recovery too, not just an SCC frame with a normal status.
+      if not self.blocked or scc is None or (self.cluster_fault and cluster is None):
+        self.good_since = None
+      elif self.good_since is None:
+        self.good_since = now
+      elif now - self.good_since >= CLEAR_NS:
+        self.blocked = self.cluster_fault = False
+        self.good_since = None
     return self.blocked

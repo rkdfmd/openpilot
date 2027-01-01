@@ -86,7 +86,7 @@ def test_boost_comes_back_behind_a_camera_zone(at_start):
 
 @pytest.mark.parametrize('command', ['LEFT', 'RIGHT', 'RIGHT_NOW'])
 @pytest.mark.parametrize('phase', ['start', 'moving'])
-@pytest.mark.parametrize('issue', ['bsd', 'oem', 'front', 'rear', 'primary', 'secondary', 'fault', 'can', 'brake', 'unavailable'])
+@pytest.mark.parametrize('issue', ['bsd', 'oem', 'front', 'rear', 'primary', 'secondary', 'fault', 'can', 'brake', 'unavailable', 'blocked'])
 def test_last_gate(command, phase, issue):
   h = Harness()
   h.setup_method()
@@ -110,6 +110,8 @@ def test_last_gate(command, phase, issue):
     lead.status, lead.dRel, lead.vRel = True, -2., 0.
   elif issue == 'fault':
     radar.radarErrors.radarFault = True
+  elif issue == 'blocked':
+    car.stockSccLeadUnavailable = True
   elif issue == 'can':
     car.canValid = False
   elif issue == 'brake':
@@ -180,3 +182,24 @@ def test_cancelled_return_reserves_slot_for_abort_then_retries_restore(hazard):
   assert out.lane == 'ABORT' and not boosts
   out, boosts, _ = ao.run(planner, replace(inp, lc_state=ao.LC_OFF, lc_dir='none'), 1.5)
   assert out.lane == 'NONE' and boosts == [0]
+
+
+def test_confirmed_radar_block_reaches_overtake_planner():
+  cs, sm, _, _ = serv.make_inputs()
+  app = serv.Serv()
+  app._init_auto_overtake()
+  assert app._overtake_input(sm, cs, 100., True, False, False).radar_ok
+  cs.stockSccLeadUnavailable = True
+  assert not app._overtake_input(sm, cs, 100., True, False, False).radar_ok
+
+
+@pytest.mark.parametrize("seconds", [0., .25, .6])
+def test_return_aborted_if_lane_end_detected_before_crossing(seconds):
+  planner, inp = ao.passing_with_lines()
+  out, _, inp = ao.run(planner, replace(inp, right_leads=(), lane=1), 9.)
+  assert out.lane == "RIGHT"
+  inp = replace(inp, lc_state=ao.LC_STARTING, lc_dir="right")
+  if seconds:
+    _, _, inp = ao.run(planner, inp, seconds)
+  out, _, _ = ao.run(planner, replace(inp, home_end_m=80.), ao.DT)
+  assert out.lane == "ABORT"

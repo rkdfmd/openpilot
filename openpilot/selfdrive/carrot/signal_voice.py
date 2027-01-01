@@ -25,10 +25,10 @@ GO_AGAIN_S = 10.0
 class SignalVoice:
   def __init__(self):
     self.stop_at = self.go_at = -math.inf
-    self.repeat = 0
     self.reset()
 
   def reset(self):
+    self.repeat = 0
     self.red = self.lost = self.green = 0
     self.said = False            # the stop for this light was announced
     self.stood_at = None
@@ -71,7 +71,7 @@ class SignalVoice:
       if self.said and self.lost > 60 and v_ego > DROVE:
         self.said = False        # the light went out of sight without a stop
 
-    if held or red and v_ego > MOVING:
+    if held or red or stops_behind_lead:
       self.wait_until, self.repeat = -math.inf, 0
     elif audible and now <= self.wait_until:
       self.wait_until, self.repeat, self.go_at = -math.inf, REPEAT, now

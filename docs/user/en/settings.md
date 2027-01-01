@@ -144,7 +144,7 @@ The current `carrot_settings.json` contains **232 parameters**. The driver-monit
 
 ## ATC · Auto Turn
 
-General ATC and Stock Navi ATC each have an extra passing speed setting from 0 to 20 km/h. Both default to 0 km/h. A late lane change completion after cancellation cannot start a speed increase. If radar or rear monitoring data are missing for 1 second, or in an enforcement zone, the original speed is restored; the increase is applied again once the reason is gone.
+General ATC and Stock Navi ATC each have an extra passing speed setting from 0 to 20 km/h. Both default to 0 km/h. A late lane change completion after cancellation cannot start a speed increase. If radar or rear monitoring data are missing for 1 second, or in an enforcement zone, the original speed is restored; the increase is applied again once the reason is gone. A new boost requires current rear-side and vehicle data. A confirmed radar blockage cancels an active boost immediately.
 
 Open either card directly under **ATC · Auto Turn** at the top of the first settings screen. Existing saved values and defaults are preserved.
 
@@ -268,7 +268,7 @@ Compact sharp turns also use a shorter geometry window to avoid flattening them 
 
 Route geometry checks small isolated kinks against a wider section and plans braking from the remaining distance. Once a curve is behind the vehicle, its old limit is released so the existing controller can accelerate on the straight if no other constraint applies.
 
-`TrafficLightDetectMode` is `0` off, `1` stop detection, or `2` stop and go detection. This is model-based assistance; the driver must always verify the signal. A confirmed signal stop gets one spoken notice even when the lead drives through. Behind a car the light itself cannot be seen, so the same words are also spoken when the car stops behind a standing car after driving. After a stop for a light, or after standing for more than 3 s, the start on green or with the lead is announced once, also with a car ahead. Creeping in a queue and motorways stay silent.
+`TrafficLightDetectMode` is `0` off, `1` stop detection, or `2` stop and go detection. This is model-based assistance; the driver must always verify the signal. A confirmed signal stop gets one spoken notice even when the lead drives through. Behind a car the light itself cannot be seen, so the same words are also spoken when the car stops behind a standing car after driving. After a stop for a light, or after standing for more than 3 s, the start on green or with the lead is announced once, also with a car ahead. Creeping in a queue and motorways stay silent. A new red light or evidence that the lead is still stopped cancels a pending departure announcement.
 
 Once a flashing pattern is recognized, the planner filters stale stop predictions in both phases. It cannot distinguish lamp colors and may slow initially.
 

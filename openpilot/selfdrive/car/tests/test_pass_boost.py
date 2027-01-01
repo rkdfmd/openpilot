@@ -286,3 +286,22 @@ def test_abort_ends_boost_even_while_lane_command_occupies_slot(drive, extra):
   drive.command('OVERTAKE', 'NONE')
   drive.run(.8)
   assert drive.set_kph == OWN
+
+
+@pytest.mark.parametrize("name,value", [("canValid", False), ("tbtRearInputsAvailable", False), ("stockSccLeadUnavailable", True)])
+@pytest.mark.parametrize("extra", range(1, 21))
+def test_no_new_boost_on_first_unavailable_frame(drive, name, value, extra):
+  setattr(drive.cs, name, value)
+  drive.command("BOOST", extra)
+  assert drive.set_kph == OWN
+  setattr(drive.cs, name, not value)
+  drive.run(.3)
+  assert drive.set_kph == OWN
+
+
+def test_confirmed_radar_block_ends_boost_immediately(drive):
+  drive.command("BOOST", BOOST)
+  assert drive.set_kph == OWN + BOOST
+  drive.cs.stockSccLeadUnavailable = True
+  drive.frame()
+  assert drive.set_kph == OWN

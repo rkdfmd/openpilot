@@ -525,6 +525,7 @@ class CarrotPlanner:
     ss, carstate, lead = sm['selfdriveState'], sm['carState'], sm['radarState'].leadOne
     if suspended or not getattr(ss, "active", False) or self.trafficLightDetectMode == 0 or self.myDrivingMode == DrivingMode.High:
       voice.reset()
+      self._stop_notice_repeat = 0
       return
     held = (self.soft_hold_active > 0 or self.user_stop_distance >= 0 or self.carrot_stay_stop or carstate.brakePressed
             or self.xState == XState.e2eStopped)
@@ -534,6 +535,8 @@ class CarrotPlanner:
       held=held, audible=ss.alertSound == "none", own_stop=self.xState == XState.e2eStop,
       stops_behind_lead=bool(lead.status and lead.vLead < LEAD_STOPPED and v_end < LEAD_STOPPED),
       stop_spoken=EventName.trafficStopping in names, go_spoken=EventName.trafficSignGreen in names)
+    if go or self.trafficState == TrafficState.green or ss.alertSound != "none":
+      self._stop_notice_repeat = 0
     if stop:
       self._last_stop_notice, self.last_event_time = now, time.time()
       self._stop_notice_repeat = 3

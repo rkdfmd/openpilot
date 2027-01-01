@@ -433,7 +433,7 @@ class LongitudinalMpc:
              measured_a_ego=0.0,
              cutout_relief_enabled=False,
              tesla_stop_distance=None,
-             rolling_relief=0.0, moving_lead_enabled=False):
+             rolling_relief=0.0, moving_lead_enabled=False, force_slow_decel=False):
     tesla_stop_active = (tesla_stop_distance is not None and not reset_state
                          and math.isfinite(tesla_stop_distance) and 0 <= tesla_stop_distance < 255)
     if tesla_stop_active:
@@ -482,6 +482,9 @@ class LongitudinalMpc:
       v_cruise_clipped = np.clip(v_cruise * np.ones(N+1),
                                  v_lower,
                                  v_upper)
+      if force_slow_decel:
+        # Apply a gradual slowdown to cruise only. A closer lead, stop line or lower speed limit still wins.
+        v_cruise_clipped = np.minimum(v_cruise_clipped, np.maximum(0., v_ego - 0.3 * T_IDXS))
       cruise_obstacle = np.cumsum(T_DIFFS * v_cruise_clipped) + get_safe_obstacle_distance(v_cruise_clipped, t_follow, comfort_brake, stop_distance)
 
       adjust_dist = get_traffic_stop_distance_adjust(

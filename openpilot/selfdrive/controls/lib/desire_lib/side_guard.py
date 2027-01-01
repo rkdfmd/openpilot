@@ -28,7 +28,8 @@ def side_warning(cs, side):
 def side_veto(cs, radar, side):
   """Recheck fresh vehicle data independently of the navigation command slot."""
   try:
-    if not cs.canValid or not cs.tbtRearInputsAvailable or cs.brakePressed or sensor_fault(radar) or side_warning(cs, side):
+    if (not cs.canValid or not cs.tbtRearInputsAvailable or cs.brakePressed or sensor_fault(radar) or
+        getattr(cs, "stockSccLeadUnavailable", False) or side_warning(cs, side)):
       return True
     if close_corner(getattr(cs, side + 'LongDist'), getattr(cs, side + 'RearLongDist')):
       return True

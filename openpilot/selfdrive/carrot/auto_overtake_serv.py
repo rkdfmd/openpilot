@@ -220,7 +220,8 @@ class AutoOvertakeServMixin(LaneGuideServMixin):
 
     fresh = all(current(k) for k in ('carState', 'carControl', 'radarState', 'modelV2'))
     tracks_ok = current('liveTracks')
-    radar_ok = fresh and CS.canValid and tracks_ok and not sensor_fault(radar)
+    radar_ok = (fresh and CS.canValid and tracks_ok and not sensor_fault(radar)
+                and not getattr(CS, "stockSccLeadUnavailable", False))
     probs = list(model.laneLineProbs)
     lead = radar.leadOne
 

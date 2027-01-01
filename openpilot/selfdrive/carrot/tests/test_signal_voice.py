@@ -110,3 +110,26 @@ def test_short_glimpse_of_a_standing_car_is_no_stop():
   d.go(5.0, 9.0)
   d.go(0.3, 9.0, stops_behind_lead=True)
   assert d.go(3.0, 12.0) == []
+
+
+def test_reset_drops_unsent_departure_repeats():
+  d = Drive()
+  d.go(DT, 0., green=True, go_spoken=True)
+  assert d.said == ["go"]
+  d.voice.reset()
+  d.go(.5, 0.)
+  assert d.said == ["go"]
+
+
+def test_pending_departure_cancelled_by_red_while_still_stopped():
+  d = Drive()
+  d.go(3.5, 0., red=True)
+  d.go(.5, 0., green=True, audible=False)
+  assert d.go(.5, 0., red=True) == []
+
+
+def test_pending_departure_cancelled_while_lead_remains_stopped():
+  d = Drive()
+  d.go(4., 0., red=True)
+  d.go(.5, 0., green=True, audible=False)
+  assert d.go(.5, 0., green=True, stops_behind_lead=True) == []

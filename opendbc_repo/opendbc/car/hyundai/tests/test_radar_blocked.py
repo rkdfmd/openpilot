@@ -59,3 +59,40 @@ def test_radar_that_comes_and_goes_stays_blocked():
   for _ in range(5):
     assert car.drive(4.0, scc=0)
     assert car.drive(0.1, scc=2)
+
+
+@pytest.mark.parametrize("good_before_gap", [0., 3.])
+def test_silence_is_not_part_of_healthy_recovery(good_before_gap):
+  car = Car()
+  assert car.drive(1., scc=2)
+  if good_before_gap:
+    assert car.drive(good_before_gap, scc=0)
+  assert car.drive(7.)
+  assert car.drive(4.9, scc=0)
+  assert not car.drive(.2, scc=0)
+
+
+def test_separate_fault_samples_do_not_count_silence_as_confirmation():
+  car = Car()
+  assert not car.drive(.1, scc=2)
+  assert not car.drive(2.)
+  assert not car.drive(.1, scc=2)
+  assert car.drive(.6, scc=2)
+
+
+@pytest.mark.parametrize('field,code', [('FAULT_SCC', 2), ('FAULT_FSS', 3)])
+def test_missing_cluster_does_not_clear_its_fault(field, code):
+  car = Car()
+  assert car.drive(1., scc=0, cluster={field: code})
+  assert car.drive(7., scc=0)
+  assert car.drive(4.9, scc=0, cluster={})
+  assert not car.drive(.2, scc=0, cluster={})
+
+
+def test_missing_update_interval_cannot_clear_block():
+  car = Car()
+  assert car.drive(1., scc=3)
+  assert car.drive(1., scc=0)
+  car.now += 10_000_000_000
+  assert car.drive(.5, scc=0)
+  assert not car.drive(5., scc=0)

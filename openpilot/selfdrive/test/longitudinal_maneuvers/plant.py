@@ -3,12 +3,27 @@ import time
 import numpy as np
 
 from openpilot.cereal import log
+from openpilot.common.params import Params
+from openpilot.common.prefix import OpenpilotPrefix
 import openpilot.cereal.messaging as messaging
 from openpilot.common.realtime import Ratekeeper, DT_MDL
 from openpilot.selfdrive.controls.lib.longcontrol import LongCtrlState
+from openpilot.selfdrive.carrot.carrot_functions import CarrotPlanner
 from openpilot.selfdrive.modeld.constants import ModelConstants
 from openpilot.selfdrive.controls.lib.longitudinal_planner import LongitudinalPlanner
 from openpilot.selfdrive.controls.radar_constants import LEAD_ACCEL_TAU
+
+
+def simulation_params():
+  # plannerd normally starts after manager has populated Carrot settings.
+  # Never read from or initialize the developer's driving profile.
+  with OpenpilotPrefix(shared_download_cache=True):
+    params = Params()
+    for key in params.all_keys():
+      default = params.get_default_value(key)
+      if default is not None:
+        params.put(key, default)
+    yield
 
 
 class Plant:
@@ -46,7 +61,10 @@ class Plant:
     self.rk = Ratekeeper(self.rate, print_delay_threshold=100.0)
     self.ts = 1. / self.rate
     time.sleep(0.1)
-    self.sm = messaging.SubMaster(['longitudinalPlan'])
+    self.carrot = CarrotPlanner()
+    self.sm = messaging.SubMaster(['radarState', 'carState', 'carControl', 'controlsState', 'selfdriveState', 'liveParameters',
+                                   'modelV2', 'livePose', 'liveTracks', 'carrotMan', 'carrotNavi'])
+    self.sm.simulation = True
 
     from opendbc.car.honda.values import CAR
     from opendbc.car.honda.interface import CarInterface
@@ -126,15 +144,21 @@ class Plant:
     car_state.carState.vCruise = float(v_cruise * 3.6)
     car_control.carControl.orientationNED = [0., float(pitch), 0.]
 
-    # ******** get controlsState messages for plotting ***
-    sm = {'radarState': radar.radarState,
-          'carState': car_state.carState,
-          'carControl': car_control.carControl,
-          'controlsState': control.controlsState,
-          'selfdriveState': ss.selfdriveState,
-          'liveParameters': lp.liveParameters,
-          'modelV2': model.modelV2}
-    self.planner.update(sm)
+    # Feed the same message types and persistent CarrotPlanner used by plannerd.
+    model.modelV2.position.y = [0.] * len(ModelConstants.T_IDXS)
+    ss.selfdriveState.enabled = ss.selfdriveState.active = self.enabled
+    car_control.carControl.enabled = car_control.carControl.longActive = self.enabled
+    car_state.carState.vEgoCluster = float(self.speed)
+    car_state.carState.aEgo = float(self.acceleration)
+    car_state.carState.canValid = True
+    car_state.carState.vCluRatio = 1.
+    car_state.carState.gearShifter = "drive"
+    msgs = [radar, control, ss, car_state, lp, car_control, model]
+    for msg in msgs:
+      msg.valid = True
+      msg.logMonoTime = int((self.current_time + 1.) * 1e9)
+    self.sm.update_msgs(self.current_time + 1., [msg.as_reader() for msg in msgs])
+    self.planner.update(self.sm, self.carrot)
     self.acceleration = self.planner.output_a_target
     self.speed = self.speed + self.acceleration * self.ts
     self.should_stop = self.planner.output_should_stop

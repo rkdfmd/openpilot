@@ -1,8 +1,12 @@
 import itertools
+import pytest
 from openpilot.common.parameterized import parameterized_class
 
 from openpilot.selfdrive.controls.lib.longitudinal_mpc_lib.long_mpc import STOP_DISTANCE
 from openpilot.selfdrive.test.longitudinal_maneuvers.maneuver import Maneuver
+from openpilot.selfdrive.test.longitudinal_maneuvers.plant import Plant, simulation_params
+
+_simulation_settings = pytest.fixture(scope="module", autouse=True)(simulation_params)
 
 
 # TODO: make new FCW tests
@@ -189,3 +193,22 @@ class TestLongitudinalControl:
         print(maneuver.title, f'in {"e2e" if maneuver.e2e else "acc"} mode')
         valid, _ = maneuver.evaluate()
         assert valid
+
+
+def test_forced_acc_slowdown_and_release():
+  plant = Plant(speed=20., force_decel=True)
+  accel = [plant.step(v_cruise=30.)['acceleration'] for _ in range(120)]
+  assert 17. < plant.speed < 19.5
+  assert min(accel) > -1.0 and max(accel) <= 0.
+  plant.force_decel = False
+  for _ in range(60):
+    plant.step(v_cruise=30.)
+  assert plant.acceleration > 0.
+
+
+def test_invalid_set_speed_does_not_poison_mpc():
+  plant = Plant(speed=15.)
+  for speed in (float('nan'), float('inf'), -float('inf'), 15.):
+    plant.step(v_cruise=speed)
+    assert plant.planner.mpc.solution_status == 0
+    assert 0. <= plant.planner.v_cruise_kph <= 55.

@@ -929,7 +929,7 @@ class AutoOvertake:
         bsd = inp.left_bsd if direction == "left" else inp.right_bsd
         if (bsd or not inp.bsd_ok or not inp.radar_ok or inp.occupied(direction) or
             self._danger_ahead(inp.right_near if direction == "right" else inp.left_near) or inp.brake_pressed or
-            (returning and (self._right_rear_car(inp, RIGHT_REAR_ABORT_M) or self._right_rear_closing())) or
+            (returning and (self._home_ends(inp) or self._right_rear_car(inp, RIGHT_REAR_ABORT_M) or self._right_rear_closing())) or
             (not returning and direction == "right" and _finite(inp.right_end_m))):
           self.aborting = True
           self.driver_abort |= inp.brake_pressed

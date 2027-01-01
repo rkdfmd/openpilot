@@ -75,7 +75,10 @@ def run_planner_events(mocker, brand, configured_mode, radar_period_ms, *, stopp
   fast_radar.build.return_value = SimpleNamespace(
     radar_state=radar_state, lead_mask=1, lead_one_track_id=35, lead_one_reason='active',
   )
-  planner = mocker.Mock()
+  # Leave timing and sensor handling real. No background settings I/O or shadow logging.
+  mocker.patch('openpilot.common.control_io.ControlIO')
+  mocker.patch('openpilot.common.control_io.Tuning')
+  planner = mocker.Mock(tesla_dash=None)
   calls = []
   planner.publish.side_effect = lambda *args, **kwargs: calls.append((sm.now, kwargs))
   namespace = {
@@ -92,7 +95,8 @@ def run_planner_events(mocker, brand, configured_mode, radar_period_ms, *, stopp
     'RadarStateOverride': RadarStateOverride,
     'StoppingLeadFilter': StoppingLeadFilter,
     'LaneDepartureWarning': mocker.Mock(),
-    'CarrotPlanner': lambda: SimpleNamespace(mode='acc'),
+    'SignalModelShadow': mocker.Mock(),
+    'CarrotPlanner': lambda: SimpleNamespace(mode='acc', params=params, _start_runtime=None, _signal_runtime=None, _prepare_runtime=None),
     'effective_radar_track_mode': effective_radar_track_mode,
     'front_radar_distance_delay_s': front_radar_distance_delay_s,
     'messaging': SimpleNamespace(

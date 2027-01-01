@@ -29,7 +29,9 @@ class PassBoostMixin:
     engaged = CC.enabled and not CS.brakePressed
     aborted = self.carrot_cmd == "OVERTAKE" and self.carrot_arg == "ABORT"
     self.pass_fault_frames = 0 if CS.canValid and CS.tbtRearInputsAvailable else self.pass_fault_frames + 1
-    sensors_ok = self.pass_fault_frames < FAULT_FRAMES
+    # The grace period only holds an existing boost over a brief dropout.
+    # The vehicle's confirmed radar fault has already been debounced.
+    sensors_ok = self.pass_fault_frames < FAULT_FRAMES and not getattr(CS, "stockSccLeadUnavailable", False)
     speed = self.v_cruise_kph
 
     if self.pass_raised_kph and abs(speed - self.pass_raised_kph) > SAME_KPH:
@@ -46,7 +48,7 @@ class PassBoostMixin:
           self._v_cruise_kph_at_brake = self.pass_own_kph
         speed = self.pass_own_kph
         self.pass_own_kph, self.pass_raised_kph, self.pass_frames = 0.0 if engaged else speed, 0.0, 0
-    elif boost and engaged and sensors_ok and speed + SAME_KPH < self._cruise_speed_max:
+    elif boost and engaged and sensors_ok and not self.pass_fault_frames and speed + SAME_KPH < self._cruise_speed_max:
       self.pass_own_kph, self.pass_frames = speed, 0
       speed = self.pass_raised_kph = min(speed + boost, self._cruise_speed_max)
     elif self.pass_own_kph:
