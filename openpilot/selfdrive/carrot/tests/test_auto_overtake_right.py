@@ -299,12 +299,83 @@ def test_moving_right_stops_before_the_line(change, reason):
   assert out.lane == "ABORT"
   _, _, inp = run(ao, replace(inp, lc_state=LC_OFF, lc_dir="none"), 0.1)
   assert ao.state == IDLE and ao.ended_reason == reason
-  # The lane itself was fine: tried again once the car is gone.
   inp = replace(inp, right_rear_d=24.9, right_near=())
-  out, _, inp = run(ao, inp, 58.0)
-  assert out.lane == "NONE"
-  out, _, _ = run(ao, inp, 8.0)
+  # The lane itself was fine: with the left side no choice, tried again once the car is gone.
+  inp = replace(inp, left_bsd=True)
+  out, _, inp = run(ao, inp, 14.0)
+  assert out.lane == "NONE" and "오른쪽재시도대기" in ao.block_reason
+  out, _, _ = run(ao, inp, 4.0)
   assert out.lane == "RIGHT"
+
+
+def give_up(ao, inp, side):
+  """The change to that side has begun to move; then a car appears there and it goes back."""
+  assert ao.state == (CHANGE_LEFT if side == "left" else MOVE_RIGHT)
+  _, _, inp = run(ao, replace(inp, lc_state=LC_STARTING, lc_dir=side), 0.5)
+  out, _, inp = run(ao, replace(inp, **{f"{side}_near": ((8.0, -1.0),)}), 0.2)
+  assert out.lane == "ABORT"
+  _, _, inp = run(ao, replace(inp, lc_state=LC_OFF, lc_dir="none"), 0.1)
+  assert ao.state == IDLE
+  return replace(inp, **{f"{side}_near": ()})
+
+
+def until(ao, inp, lane, limit):
+  start = inp.now
+  while inp.now - start < limit:
+    out, _, inp = run(ao, inp, DT)
+    if out.lane == lane:
+      return inp.now - start, inp
+  raise AssertionError(f"no {lane} within {limit} s: {ao.block_reason}")
+
+
+def test_right_then_left_then_right_again_each_soon():
+  ao = make()
+  _, _, inp = run(ao, replace(drive(ao), **SLOW_LEAD), 5.2)
+  inp = give_up(ao, inp, "right")
+  waited, inp = until(ao, inp, "LEFT", 10.0)
+  assert waited > 4.0
+  inp = give_up(ao, inp, "left")
+  _, inp = until(ao, replace(inp, left_leads=((60.0, -1.0),)), "RIGHT", 16.0)
+  inp = give_up(ao, inp, "right")  # three in a row: leave it for a while
+  out, _, _ = run(ao, inp, 50.0)
+  assert out.lane == "NONE" and ao.block_reason == "재시도대기"
+
+
+@pytest.mark.parametrize("first, second", [("right", "left"), ("left", "right")])
+def test_other_side_after_a_change_that_was_not_admitted(first, second):
+  ao = make()
+  cars = {} if first == "right" else {"right_cars": ((60.0, -1.0),)}
+  _, _, inp = run(ao, replace(drive(ao), **SLOW_LEAD, **cars), 5.2)
+  assert ao.state == (MOVE_RIGHT if first == "right" else CHANGE_LEFT)
+  _, _, inp = run(ao, replace(inp, lc_state=LC_PRE, lc_dir=first, signalling=True, blinker_on=True), 8.2)
+  assert ao.state == IDLE and ao.ended_reason == "차로변경시작안됨"
+  until(ao, replace(inp, lc_state=LC_OFF, lc_dir="none", signalling=False, blinker_on=False, right_cars=()), second.upper(), 10.0)
+
+
+def test_side_lost_while_the_indicator_flashes_looks_at_the_other_one_at_once():
+  ao = make()
+  _, _, inp = run(ao, replace(drive(ao), **SLOW_LEAD, right_cars=((60.0, -1.0),)), 5.2)
+  assert ao.state == CHANGE_LEFT
+  _, _, inp = run(ao, replace(inp, lc_state=LC_PRE, lc_dir="left", right_cars=()), 1.0)
+  _, _, inp = run(ao, replace(inp, left_bsd=True), 0.1)
+  assert ao.state == IDLE
+  until(ao, replace(inp, lc_state=LC_OFF, lc_dir="none"), "RIGHT", 8.0)
+
+
+def test_status_names_the_right_side_too_when_its_line_is_not_dashed():
+  ao = make()
+  out, _, _ = run(ao, replace(drive(ao), **SLOW_LEAD, left_leads=((60.0, -1.0),), right_line_raw=11), 6.0)
+  assert out.lane == "NONE" and ao.block_reason == "왼쪽차로느림·오른쪽점선아님"
+
+
+def test_after_the_driver_braked_neither_side_is_tried_soon():
+  ao = make()
+  _, _, inp = run(ao, replace(drive(ao), **SLOW_LEAD), 5.2)
+  _, _, inp = run(ao, replace(inp, lc_state=LC_STARTING, lc_dir="right"), 0.5)
+  _, _, inp = run(ao, replace(inp, brake_pressed=True), 0.3)
+  _, _, inp = run(ao, replace(inp, lc_state=LC_OFF, lc_dir="none", brake_pressed=False), 0.1)
+  out, _, _ = run(ao, inp, 50.0)
+  assert out.lane == "NONE" and ao.state == IDLE
 
 
 @pytest.mark.parametrize("change", [{"right_bsd": True}, {"right_rear_d": 15.0}, {"right_cars": ((20.0, 2.0),)}, {"right_lane_prob": 0.2},

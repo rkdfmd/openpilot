@@ -515,7 +515,7 @@ def test_return_waits_again_when_the_right_lane_closes_while_signalling():
 
 
 def test_unlit_indicator_ends_the_attempt_and_is_named():
-  for lamp, reason in ((False, "깜빡이안켜짐"), (True, "재시도대기")):
+  for lamp, reason in ((False, "깜빡이안켜짐"), (True, "왼쪽재시도대기")):
     ao = make()
     inp = replace(start_overtake(ao), lc_state=LC_PRE, lc_dir="left", signalling=True, blinker_on=lamp)
     out, _, inp = run(ao, inp, 8.3)
