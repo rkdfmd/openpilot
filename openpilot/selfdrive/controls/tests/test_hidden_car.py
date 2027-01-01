@@ -363,7 +363,17 @@ def test_another_lane_starts_all_over():
 
 def test_unreadable_values_change_nothing():
   car = HiddenCar()
-  car.update(1.0, V, [(4.0, 0.0)], False)
+  for k in range(5):
+    car.update(0.8 + k * DT, V, [(4.0, 0.0)], False)
   car.update(1.05, float("nan"), [], False)
   car.update(1.1, V, [(float("nan"), 0.0), (3.0, float("inf"))], False, float("nan"), float("nan"))
   assert car.hidden
+
+
+@pytest.mark.parametrize("seen_s,hidden", [(0.05, False), (0.1, False), (0.4, True)])
+def test_a_radar_point_of_a_moment_is_no_hidden_car(seen_s, hidden):
+  car, now = HiddenCar(), 0.0
+  for k in range(40):
+    now += 0.05
+    car.update(now, 28.0, ((6.0, 0.0),) if 1.0 < now <= 1.0 + seen_s + 1e-6 else (), False)
+  assert car.hidden is hidden

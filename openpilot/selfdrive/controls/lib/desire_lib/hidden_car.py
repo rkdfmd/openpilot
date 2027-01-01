@@ -36,6 +36,7 @@ STAYS_MPS = 4.7         # on average slower than this through the blind spot, it
 LIMIT_S = 60.0
 STEADY_LIMIT_S = 180.0   # two cars that both hold their speed can stay side by side much longer
 STEADY_MPS = 2.0        # our own speed has varied by less than this
+BRIEF_S = 0.15          # no car turns up right beside us and is gone again in less time: a wrong radar point
 UNSURE_S = 30.0         # it has probably left, and the sensors of this car did not show it
 
 
@@ -53,6 +54,7 @@ class HiddenCar:
     # [position, speed, to the side, speed before, position when the speed was measured] of the nearest one ahead, followed on
     self.car = None
     self.seen = -math.inf
+    self.first, self.freed = -math.inf, False  # since then, and whether it ended the wait for a hidden one
     self.came_out = False       # it was first seen close to us, not coming nearer from farther ahead
     self.inside = None          # [position, speed] of a car in the blind spot
     self.bsd = False
@@ -149,12 +151,14 @@ class HiddenCar:
     if self.car and radar_ok and (nearest is None or nearest[0] > self.car[0] + SAME_CAR_M):
       if self.car[0] >= CLOSE_M and now - self.seen < DROPOUT_S:
         return None, False
-      lost, self.car = self.car if self.car[0] < CLOSE_M else None, None
+      brief = self.came_out and not self.freed and self.seen - self.first < BRIEF_S
+      lost, self.car = self.car if self.car[0] < CLOSE_M and not brief else None, None
     if nearest is None:
       return lost, False
     same = self.car is not None and abs(nearest[0] - self.car[0]) <= SAME_CAR_M
     before = self.car[3] if same else nearest[1]
     if not same:
+      self.first, self.freed = now, self.ghost is not None
       driven = (nearest[1] - v_ego) * (now - self.since) if self.ghost else 0.0  # the radar may take a while to see it
       self.came_out = lost is None and min(nearest[0], nearest[0] - driven) < CLOSE_M and nearest[2] < AWAY_M
     measured = nearest[0] if nearest[3] is not None or not same else self.car[4]

@@ -28,11 +28,12 @@ class LineColour:
     self.lane_seen = float("-inf")
     self.yellow_since = None
 
-  def update(self, now, raw, v_ego, cars, changing):
+  def update(self, now, raw, v_ego, cars, changing, ours=False):
+    """ours: we came from the lane behind this line ourselves."""
     if changing:
       self.reset()
     self.raw = self.code = raw
-    if any(v_ego + v_rel >= OWN_WAY_MPS for _, v_rel in cars):
+    if ours or any(v_ego + v_rel >= OWN_WAY_MPS for _, v_rel in cars):
       self.lane_seen = now
     yellow = raw // 10 == 2
     self.yellow_since = (self.yellow_since if self.yellow_since is not None else now) if yellow else None

@@ -870,7 +870,7 @@ def test_return_waits_until_the_passed_car_is_far_enough_behind():
   assert out.lane == "NONE"  # the full clear interval starts after the near-field veto
   out, _, inp = run(ao, inp, 1.)
   assert out.lane == "RIGHT"
-  out, _, back = run(ao, replace(inp, right_rear_d=11.0), 0.1)  # closing again while signalling
+  out, _, back = run(ao, replace(inp, right_rear_d=11.0), 0.3)  # closing again while signalling
   assert out.lane == "ABORT" and ao.state == PASSING
   out, _, back = run(ao, replace(back, right_rear_d=16.0), 3.5)
   assert out.lane == "RIGHT" and ao.state == CHANGE_RIGHT
