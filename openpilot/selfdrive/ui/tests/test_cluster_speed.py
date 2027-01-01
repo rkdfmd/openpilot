@@ -2,7 +2,7 @@ from types import SimpleNamespace as NS
 
 import pytest
 
-from openpilot.selfdrive.ui.cluster_speed import cluster_ratio
+from openpilot.selfdrive.ui.cluster_speed import cluster_ratio, screen_speed_ratio
 
 
 @pytest.mark.parametrize("v_ego, shown, ratio", [
@@ -23,3 +23,8 @@ def test_ratio(v_ego, shown, ratio):
 def test_car_as_fast_as_us_shows_our_own_number():
   car = NS(vEgo=97 / 3.6, vEgoCluster=100 / 3.6)
   assert round(car.vEgo * cluster_ratio(car) * 3.6) == 100
+
+
+def test_ratio_of_a_frame_with_and_without_car_state():
+  assert screen_speed_ratio({"carState": NS(vEgo=97 / 3.6, vEgoCluster=100 / 3.6)}) == pytest.approx(100 / 97)
+  assert screen_speed_ratio({}) == 1.0

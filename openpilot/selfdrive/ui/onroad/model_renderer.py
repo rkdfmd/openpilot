@@ -13,7 +13,6 @@ from openpilot.common.params import Params
 from openpilot.selfdrive.locationd.calibrationd import HEIGHT_INIT
 from openpilot.selfdrive.ui.ui_state import ui_state
 from openpilot.selfdrive.ui.radar_display import select_radar_display_points
-from openpilot.selfdrive.ui.cluster_speed import cluster_ratio  # lfa2
 from openpilot.selfdrive.ui.vision_status import blindspot_source_packet, blindspot_sources
 from openpilot.selfdrive.ui.road_markings import (
   LANE_DASH_LENGTH_M as LANE_DASH_LENGTH_M, LANE_DASH_GAP_M as LANE_DASH_GAP_M,
@@ -1096,7 +1095,8 @@ class ModelRenderer(Widget):
     lane_line = model.laneLines[2]
     lane_x = np.array(lane_line.x, dtype=np.float32)
     lane_z = np.array(lane_line.z, dtype=np.float32)
-    speed_ratio = cluster_ratio(sm['carState'])  # lfa2: same units as our own speed on screen
+    from openpilot.selfdrive.ui.cluster_speed import screen_speed_ratio  # lfa2: here, upstream's test runs this method alone
+    speed_ratio = screen_speed_ratio(sm)  # lfa2: same units as our own speed on screen
 
     display_points = select_radar_display_points(sm, self._carrot_show_radar_info, started_frame=ui_state.started_frame)
     # 표시전용 배열은 제어 그룹을 대체한다. 오류/빈 상태에서는 예전 점을 남기지 않는다.

@@ -15,3 +15,11 @@ def cluster_ratio(car_state) -> float:
   if not (math.isfinite(v_ego) and math.isfinite(shown)) or v_ego < MIN_SPEED or shown <= 0.0:
     return 1.0
   return min(max(shown / v_ego, RATIO[0]), RATIO[1])
+
+
+def screen_speed_ratio(sm) -> float:
+  """Ratio for this frame. Real speeds stay as they are while there is no carState."""
+  try:
+    return cluster_ratio(sm["carState"])
+  except KeyError:
+    return 1.0
