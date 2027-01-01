@@ -439,7 +439,7 @@ With `CarrotVisionEnabled` on, the external HUD and web camera view can be used 
 | Brightness/on-road view | `ShowCustomBrightness`, `CarrotUiRenderer`, `CarrotWebMode`, `ShowModelView`, `ShowCameraWithCluster` | Brightness, camera/model composition, and the on-device camera while the external HUD is connected |
 | External HUD | `ClusterHud`, `ClusterHudBrightness`, `ClusterHudOrientation`, and related `ClusterHud*` settings | Supported TURZX HUD layout, live brightness, screen rotation, camera, radar, and encoder options |
 
-Speeds of nearby cars shown by `ShowRadarInfo` use the same cluster units as your own speed on screen, usually 2-4% above the real speed measured by the radar. Driving control keeps using the real speeds.
+Speeds of nearby cars shown by `ShowRadarInfo` use the same cluster units as your own speed on screen, usually 2-4% above the real speed measured by the radar. The Modern screen writes the radar speed of the lead above its box and shows moving cars up to 200 m away (stopped and oncoming ones up to 110 m). A lead that only the camera sees has no speed. Driving control keeps using the real speeds.
 
 For RAV4 2022 with the ARS display stream, `ShowRadarInfo=3` on the standard device
 driving screen also shows adjacent-lane objects separately from control leads. Modes 1/2

@@ -9,7 +9,8 @@ inline static std::unordered_map<std::string, ParamKeyAttributes> keys = {
     // lfa2 fork: AutoOvertake (kept together so upstream merges do not touch it)
     {"AutoOvertake", {PERSISTENT, BOOL, "0"}},
     {"AutoOvertakeActive", {CLEAR_ON_MANAGER_START | CLEAR_ON_IGNITION_ON, BOOL}},  // long LFA press, off at every start
-    {"AutoOvertakeSpeedDiff", {PERSISTENT, INT, "5"}},
+    {"AutoOvertakeSpeedDiff", {PERSISTENT, INT, "4"}},
+    {"AutoOvertakeSpeedDiff4", {PERSISTENT, BOOL}},  // the former default of 5 km/h was replaced once
     {"AutoOvertakeTime", {PERSISTENT, INT, "5"}},
     {"AutoOvertakeBoost", {PERSISTENT, INT, "0"}},
     {"AutoOvertakeBoostReset", {PERSISTENT, BOOL}},  // the former defaults of 10 and 5 km/h were replaced once
@@ -17,7 +18,7 @@ inline static std::unordered_map<std::string, ParamKeyAttributes> keys = {
     {"AutoOvertakeEnforcement", {PERSISTENT, INT, "0"}},
     {"AutoOvertakeRightFirst", {PERSISTENT, BOOL, "1"}},
     {"VehicleNaviAtcOvertake", {PERSISTENT, BOOL, "0"}},
-    {"VehicleNaviAtcOvertakeSpeedDiff", {PERSISTENT, INT, "5"}},
+    {"VehicleNaviAtcOvertakeSpeedDiff", {PERSISTENT, INT, "4"}},
     {"VehicleNaviAtcOvertakeTime", {PERSISTENT, INT, "5"}},
     {"VehicleNaviAtcOvertakeBoost", {PERSISTENT, INT, "0"}},
     {"VehicleNaviAtcOvertakeReturnDelay", {PERSISTENT, INT, "3"}},

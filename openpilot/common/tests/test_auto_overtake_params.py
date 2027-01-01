@@ -1,6 +1,7 @@
 import pytest
 
-from openpilot.common.auto_overtake_params import BOOST_KEYS, MIGRATED_KEY, migrate_auto_overtake_params
+from openpilot.common.auto_overtake_params import (BOOST_KEYS, MIGRATED_KEY, SPEED_DIFF_KEYS, SPEED_DIFF_MIGRATED_KEY,
+                                                  migrate_auto_overtake_params)
 
 
 class Params:
@@ -38,3 +39,14 @@ def test_a_boost_chosen_afterwards_stays(key, chosen):
   params.put_int(key, chosen)
   migrate_auto_overtake_params(params)
   assert params.get(key) == chosen
+
+
+@pytest.mark.parametrize("key", SPEED_DIFF_KEYS)
+@pytest.mark.parametrize("stored,expected", [(None, None), (3, 3), (5, 4), (7, 7)])
+def test_the_former_speed_difference_is_replaced_once(key, stored, expected):
+  params = Params(**({MIGRATED_KEY: True} | ({} if stored is None else {key: stored})))
+  migrate_auto_overtake_params(params)
+  assert params.get(key) == expected and params.get_bool(SPEED_DIFF_MIGRATED_KEY)
+  params.put_int(key, 5)
+  migrate_auto_overtake_params(params)
+  assert params.get(key) == 5

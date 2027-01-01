@@ -22,7 +22,7 @@ def request_time(ao, inp, limit=12.0):
   return None, inp.now
 
 
-@pytest.mark.parametrize("lead_kph, radar, latest", [(60, True, 2.2), (80, True, 2.2), (92, True, 5.2), (60, False, 5.2)])
+@pytest.mark.parametrize("lead_kph, radar, latest", [(60, True, 1.2), (80, True, 1.2), (92, True, 1.2), (60, False, 5.2)])
 def test_a_clearly_slower_car_is_not_watched_for_long(lead_kph, radar, latest):
   side, seconds = request_time(left.make(), left.eligible(v_ego=95 * KPH, lead_v=lead_kph * KPH, lead_d=60.0, lead_radar=radar))
   assert side == "LEFT" and latest - 0.4 < seconds <= latest

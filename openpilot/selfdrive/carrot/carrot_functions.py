@@ -584,7 +584,7 @@ class CarrotPlanner:
     vCluRatio = carstate.vCluRatio
     #controlsState = sm['controlsState']
     radarstate = sm['radarState']
-    self.signal_lead_present = bool(radarstate.leadOne.status)
+    self.signal_lead_present = bool(radarstate.leadOne.status) and radarstate.leadOne.dRel < 150.  # lfa2: the radar is used up to 200 m, a car that far says nothing about our signal
     self.pass_inputs = (get_carrot_man(sm), radarstate.leadOne)  # lfa2
     model = sm['modelV2']
 
@@ -644,7 +644,7 @@ class CarrotPlanner:
     v = model.velocity.x
 
     self.fakeCruiseDistance = 0.0
-    lead_detected = radarstate.leadOne.status # & radarstate.leadOne.radar
+    lead_detected = radarstate.leadOne.status and radarstate.leadOne.dRel < 150.  # lfa2 # & radarstate.leadOne.radar
 
     # lfa2: compute any extension from this frame before filtering the stop position.
     trafficState_last = self.trafficState

@@ -61,13 +61,14 @@ HIGHWAY_LOST_S = 60.0           # navigation dropouts; the return itself needs n
 LIMIT_LASTS_S = 10.0            # section control or a road limit; a curve is over sooner, and slows only us
 # A clearly slower car is passed before we come up behind it: the check starts so early that we are across the line
 # about where the distance control would begin to brake for that car.
-EARLY_LEAD_KPH = 95.0           # real speed from the radar; the screen shows it in cluster units, 2-4 % more
 EARLY_LEAD_MIN_KPH = 40.0       # slower ones are a jam or an obstacle: braking comes first
 EARLY_FOLLOW_S = 1.5            # following distance
 EARLY_FOLLOW_M = 6.0
 EARLY_BRAKE = 2.5               # m/s2, as the distance control plans
 EARLY_CHANGE_S = 5.0            # three flashes and the way to the line
-EARLY_RANGE_M = 150.0           # which lane a car is in gets too uncertain farther away
+EARLY_RANGE_M = 195.0           # as far as the stock radar object reaches
+PASS_REACH_S = 40.0             # beyond the distance above: the car must be passed within this time, or we sit in the passing lane
+PASS_REACH_M = 20.0             # from its rear bumper to the return
 EARLY_KEEP = 1.1                # a car that counted a moment ago may be this much farther away (and 1.5 km/h faster)
 # Room behind the next car on the right: the gap shrinks until the distance control follows that car, then gentle braking
 # must be enough to settle a second behind it. Waiting for a right lane without slower cars kept us left for minutes.
@@ -82,12 +83,13 @@ RETURN_GAP_MIN_M = 20.0
 # and the blind-spot sensor shows up again within this time; one never seen on the right needs longer.
 RIGHT_GONE_S = 4.0
 RIGHT_NEVER_SEEN_S = 6.0
-RIGHT_SLOW_RANGE_M = EARLY_RANGE_M
+RIGHT_SLOW_RANGE_M = 150.0
 # A corner radar sees 45 m: a slower car farther ahead is not gone, we have not come up to it yet. From its last distance
 # and speed it must be this much inside the range before an empty right lane means anything.
 RIGHT_RANGE_MARGIN_M = 10.0
 CORNER_RANGE_M = 45.0
 RIGHT_RANGE_WAIT_S = 20.0
+RIGHT_RANGE_CLOSING_S = PASS_REACH_S + 5.0  # as long as we really come up to it
 PAUSE_MAX_S = 10.0              # braking or a control/sensor dropout pauses a pass; longer ends it
 PAUSE_BOOST_S = 1.0             # shorter dropouts keep the raised set speed
 BOOST_AGAIN_S = 1.0             # raise it again once the reason that ended it has been gone this long
@@ -96,11 +98,9 @@ BOOST_TRIES = 5
 BOOST_END_S = 1.0               # carState may still show the raised set speed this long after its end was sent
 ENDED_SHOW_S = 8.0              # how long the reason of an ended pass stays on screen
 COOLDOWN_SUCCESS_S = 20.0
-COOLDOWN_EARLY_S = 10.0         # for the next car slower than EARLY_LEAD_KPH: do not close up to it again first
+COOLDOWN_EARLY_S = 10.0         # for the next one that the radar measures: do not close up to it again first
 COOLDOWN_ABORT_S = 60.0
 CMD_SPACING_S = 0.5
-QUICK_KPH = 15.0                # a radar-measured car this much slower than we could drive is no matter of waiting and seeing
-QUICK_S = 2.0                   # behind it instead of the set time, with the ready text
 SPEED_EDGE_KPH = 2.0            # following a car at exactly such a limit must not switch a pass off and on
 RIGHT_BOOST_S = 20.0            # a raised speed after a move right, until the car on the left is behind us
 RIGHT_BOOST_CLEAR_S = 1.5       # nobody left to pass there
@@ -302,7 +302,7 @@ class AutoOvertake:
     self.line = {side: LineColour() for side in SIDE_NAMES}
     self.beside = {side: HiddenCar(STEADY_LIMIT_S) for side in SIDE_NAMES}
     self.right_of_home = 0        # lanes we moved right of the driver's lane: from there one change left is no pass
-    self.speed_diff_kph = 5.0
+    self.speed_diff_kph = 4.0
     self.sustain_s = 5.0
     self.boost_kph = 0.0
     self.return_delay_s = 3.0
@@ -339,6 +339,7 @@ class AutoOvertake:
     self.side_range = CORNER_RANGE_M  # the farthest car shown in a next lane on this drive, if farther
     self.right_boost = None       # (start, nobody left to pass since) of the raised speed after a move right
     self.limit_kph, self.shown_kph, self.in_zone = math.inf, 0.0, False
+    self.v_ego = 0.0
     self.restore_pending = False
     self._reset_maneuver(0.0)
 
@@ -435,9 +436,7 @@ class AutoOvertake:
 
   def _wait_s(self, inp):
     """How long a slower car has to hold us up first."""
-    lead = self.slow_lead
-    quick = lead is not None and inp.lead_radar and lead[2] * 3.6 <= inp.target_kph - QUICK_KPH
-    return min(self.sustain_s, QUICK_S) if quick else self.sustain_s
+    return READY_CONFIRM_S if inp.lead_radar else self.sustain_s  # the camera alone is not sure enough of the speed
 
   def _can_command(self, inp):
     return inp.slot_quiet and inp.now - self.last_cmd_time >= CMD_SPACING_S
@@ -510,12 +509,15 @@ class AutoOvertake:
   def _early_lead(self, inp):
     keep = self.slow_lead is not None
     # We are not slowed down yet: only the full speed difference makes a pass worth it.
-    slow_kph = min(EARLY_LEAD_KPH, inp.target_kph - self.speed_diff_kph + 0.5) + (1.5 if keep else 0.0)
+    slow_kph = inp.target_kph - self.speed_diff_kph + 0.5 + (1.5 if keep else 0.0)
     if not inp.lead_radar or not EARLY_LEAD_MIN_KPH <= inp.lead_v * 3.6 < slow_kph:
       return False
     closing = max(0.0, inp.v_ego - inp.lead_v)
     braking = EARLY_FOLLOW_M + EARLY_FOLLOW_S * inp.v_ego + closing * (inp.v_ego + inp.lead_v) / (2 * EARLY_BRAKE)
-    return inp.lead_d < min(EARLY_RANGE_M, braking + closing * (self.sustain_s + EARLY_CHANGE_S)) * (EARLY_KEEP if keep else 1.0)
+    added = self.boost_kph if not self.in_zone else 0.0
+    reach = ((inp.target_kph + added) / 3.6 - inp.lead_v) * PASS_REACH_S - PASS_REACH_M
+    near = max(braking + closing * (self.sustain_s + EARLY_CHANGE_S), reach)
+    return inp.lead_d < min(EARLY_RANGE_M, near) * (EARLY_KEEP if keep else 1.0)
 
   @staticmethod
   def _too_slow(inp):
@@ -675,7 +677,8 @@ class AutoOvertake:
   def _target_beyond(self, now):
     """The slower car is still too far ahead for the radar of the next lane."""
     gap = self.target.gap
-    return (not self.passed and gap is not None and now - self.pass_start < RIGHT_RANGE_WAIT_S and
+    wait_s = RIGHT_RANGE_CLOSING_S if self.v_ego - self.target.speed > 1.0 else RIGHT_RANGE_WAIT_S
+    return (not self.passed and gap is not None and now - self.pass_start < wait_s and
             gap > self.side_range - RIGHT_RANGE_MARGIN_M)
 
   def _update_right_boost(self, inp):
@@ -788,6 +791,7 @@ class AutoOvertake:
   def update(self, inp: OvertakeInput) -> OvertakeOutput:
     now = inp.now
     boost_cmd = None
+    self.v_ego = inp.v_ego if _finite(inp.v_ego) else 0.0
     self.limit_kph, self.shown_kph, self.in_zone = inp.limit_kph, inp.v_cruise_kph, inp.enforcement and self.enforcement_mode != 2
     if inp.limit_kph >= self._driver_kph(inp):
       self.unlimited_at = now
@@ -933,7 +937,7 @@ class AutoOvertake:
     """First closed start gate as a short on-screen label, or "" when a pass may start."""
     now = inp.now
     lead_time = now - self.lead_since if self.lead_since is not None else 0.0
-    cooldown = self.early_from if self.slow_lead is not None and self.slow_lead[2] * 3.6 < EARLY_LEAD_KPH else self.cooldown_until
+    cooldown = self.early_from if self.slow_lead is not None and inp.lead_radar else self.cooldown_until
     lead_left = round(self._wait_s(inp) - READY_CONFIRM_S - lead_time, 3)
     checks = (
       (self.enabled, "꺼짐"),

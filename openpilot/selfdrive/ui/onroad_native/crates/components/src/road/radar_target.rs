@@ -4,7 +4,7 @@
 use core::fmt::Write;
 
 use arrayvec::{ArrayString, ArrayVec};
-use model::{Car, Lead, RadarTarget};
+use model::{Car, Lead, LeadSource, RadarTarget};
 use scene::{Painter, Point, Rgba};
 
 use super::RoadScene;
@@ -15,6 +15,10 @@ use crate::{Look, Ui, point_at, round, state};
 /// 설정 `ShowRadarInfo`의 단계.
 const WITH_DISTANCE: i32 = 2;
 const WITH_STILL: i32 = 3;
+
+/// lfa2: 같은 방향으로 가는 차는 순정 레이더가 닿는 데까지 적는다. 멈춘 것과 마주 오는 차는 지평선에 몰려 그대로 둔다.
+const FAR: f32 = 200.0;
+const FAR_OTHER: f32 = 110.0;
 
 /// 적을 문구와 색.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -47,8 +51,9 @@ fn is_lead(target: &RadarTarget, lead: Option<&Lead>) -> bool {
 pub fn resolve(ui: &Ui<'_>, target: &RadarTarget) -> Option<Mark> {
     let t = radar_target::get(ui.device);
     let mode = ui.now.settings.show_radar_info;
-    let in_range = target.distance > 2.5 && target.distance <= 110.0;
     let still = is_still(target, t);
+    let far = if still || target.speed < 0.0 { FAR_OTHER } else { FAR };
+    let in_range = target.distance > 2.5 && target.distance <= far;
     if mode <= 0 || !in_range || is_lead(target, state::lead(ui.now)) {
         return None;
     }
@@ -73,6 +78,25 @@ pub fn resolve(ui: &Ui<'_>, target: &RadarTarget) -> Option<Mark> {
         t.color
     };
     Some(Mark { speed: text, distance, color })
+}
+
+/// lfa2: 레이더로 잰 앞차의 속도. 박스 윗변 위에 적는다. 카메라로만 본 앞차의 속도는 부정확해서 적지 않는다.
+pub fn lead_mark(ui: &Ui<'_>) -> Option<Mark> {
+    let lead = state::lead(ui.now).filter(|lead| lead.source != LeadSource::Vision)?;
+    let target = RadarTarget {
+        distance: lead.distance,
+        speed: lead.speed.filter(|speed| speed.is_finite())?.max(0.0),
+        ..RadarTarget::default()
+    };
+    if ui.now.settings.show_radar_info <= 0 {
+        return None;
+    }
+    let t = radar_target::get(ui.device);
+    let car = &ui.now.car;
+    let mut speed = ArrayString::new();
+    let _ = write!(speed, "{}", round(ui.speed(target.speed * 3.6 * cluster_ratio(car))));
+    let color = if target.speed < car.v_ego_mps - t.closing { t.caution } else { t.color };
+    Some(Mark { speed, distance: ArrayString::new(), color })
 }
 
 struct Seen {
@@ -111,6 +135,9 @@ pub fn draw(ui: &Ui<'_>, scene: &RoadScene<'_>, p: &mut Painter<'_>) {
             bottom -= c3::LINE;
         }
         ui.text(p, &mark.speed, at.x, bottom, Look::value(t.size, mark.color).centered());
+    }
+    if let (Some(place), Some(mark)) = (scene.lead, lead_mark(ui)) {
+        ui.text(p, &mark.speed, place.x, place.top - t.above, Look::value(t.size, mark.color).centered());
     }
 }
 
@@ -155,7 +182,10 @@ mod tests {
     #[test]
     fn the_lead_car_and_far_cars_are_left_out() {
         assert_eq!(text(Device::C3, 3, RadarTarget { distance: 58.0, lateral: 0.5, ..CAR }), None);
-        assert_eq!(text(Device::C3, 3, RadarTarget { distance: 111.0, ..CAR }), None);
+        assert_eq!(text(Device::C3, 1, RadarTarget { distance: 199.0, ..CAR }), shown("72", ""));
+        assert_eq!(text(Device::C3, 3, RadarTarget { distance: 201.0, ..CAR }), None);
+        assert_eq!(text(Device::C3, 3, RadarTarget { distance: 111.0, speed: 0.5, ..CAR }), None);
+        assert_eq!(text(Device::C3, 3, RadarTarget { distance: 111.0, speed: -20.0, ..CAR }), None);
         assert_eq!(text(Device::C3, 3, RadarTarget { distance: 2.0, ..CAR }), None);
     }
 
@@ -175,6 +205,24 @@ mod tests {
         assert_eq!(shown(97.0 / 3.6, 100.0, 78.0 / 3.6), "80");
         assert_eq!(shown(97.0 / 3.6, 0.0, 78.0 / 3.6), "78");
         assert_eq!(shown(3.0, 13.0, 36.0 / 3.6), "36");
+    }
+
+    #[test]
+    fn the_radar_speed_of_the_lead_is_shown() {
+        let fonts = fonts();
+        let shown = |mode: i32, source: LeadSource, speed: Option<f32>| {
+            let mut now = UiSnapshot::default();
+            now.settings.show_radar_info = mode;
+            (now.car.v_ego_mps, now.car.speed_kph) = (97.0 / 3.6, 100.0);
+            now.road.lead = Some(Lead { distance: 180.0, source, speed, ..Lead::default() });
+            lead_mark(&ui(&now, Device::C3, 0.0, &fonts)).map(|mark| (mark.speed.to_string(), mark.color))
+        };
+        let slow = Some(78.0 / 3.6);
+        assert_eq!(shown(1, LeadSource::Scc, slow), Some(("80".to_owned(), radar_target::C3.caution)));
+        assert_eq!(shown(1, LeadSource::Track, Some(97.0 / 3.6)).unwrap().1, radar_target::C3.color);
+        assert_eq!(shown(1, LeadSource::Vision, slow), None);
+        assert_eq!(shown(1, LeadSource::Scc, None), None);
+        assert_eq!(shown(0, LeadSource::Scc, slow), None);
     }
 
     #[test]

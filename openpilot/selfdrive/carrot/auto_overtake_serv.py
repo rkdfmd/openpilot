@@ -33,7 +33,7 @@ CAMERA_NEAR_M = 500.0
 IN_SECTION = (3, 4, 100, 101)  # xSpdType: section control, or right at the camera
 RATIO_MIN_MPS = 8.0       # cars report 1.0 when they (almost) stand
 RATIO_FILTER = 0.01       # 5 s at 20 Hz
-OVERTAKE_DISABLED = (False, 5, 5, 10, 3, 0, False)
+OVERTAKE_DISABLED = (False, 4, 5, 10, 3, 0, False)
 
 
 class AutoOvertakeServMixin(LaneGuideServMixin):
@@ -50,7 +50,7 @@ class AutoOvertakeServMixin(LaneGuideServMixin):
   def _read_overtake_settings(self, prefix, shared_boost=0):
     return (
       self._get_bool_param(prefix, False),
-      self._get_int_param(prefix + "SpeedDiff", 5),
+      self._get_int_param(prefix + "SpeedDiff", 4),
       self._get_int_param(prefix + "Time", 5),
       self._get_int_param(prefix + "Boost", 0) or shared_boost,
       self._get_int_param(prefix + "ReturnDelay", 3),

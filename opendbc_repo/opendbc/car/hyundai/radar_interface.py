@@ -1406,7 +1406,7 @@ class RadarInterface(RadarInterfaceBase):
       vRel = cpt["SCC_CONTROL"]['ACC_ObjRelSpd']
       new_pts = abs(dRel - self.dRel_last) > 3 or abs(vRel - self.vRel_last) > 1
       vLead = vRel + self.v_ego
-      valid = 0 < dRel < 150 and not new_pts #cpt["SCC_CONTROL"]['OBJ_STATUS'] and dRel < 150
+      valid = 0 < dRel < 200 and not new_pts  # lfa2: 150, 204.6 = no car #cpt["SCC_CONTROL"]['OBJ_STATUS'] and dRel < 150
       self.pts[t_id].measured = bool(valid)
       if not valid:
         self.pts[t_id].dRel = 0

@@ -1,5 +1,6 @@
 """AutoOvertake decision logic: start gates, sequence, aborts and set-speed restoration."""
 from dataclasses import replace
+from types import SimpleNamespace
 
 import pytest
 
@@ -25,9 +26,9 @@ def eligible(now=0.0, **kw):
   return OvertakeInput(**values)
 
 
-def make(enforcement_mode=0, boost=10):
+def make(enforcement_mode=0, boost=10, diff=5):
   ao = AutoOvertake()
-  ao.set_params(True, 5, 5, boost, 3, enforcement_mode)
+  ao.set_params(True, diff, 5, boost, 3, enforcement_mode)
   return ao
 
 
@@ -568,14 +569,22 @@ def drive_up(ao, lead_kph, v_kph=107.0, distance=200.0, until=("LEFT",), **kw):
   return None
 
 
-@pytest.mark.parametrize("lead_kph,nearest,farthest", [(94.0, 90.0, 120.0), (85.0, 105.0, 140.0), (70.0, 90.0, 140.0)])
+@pytest.mark.parametrize("lead_kph,nearest,farthest", [(94.0, 185.0, 195.0), (85.0, 180.0, 195.0), (70.0, 175.0, 195.0)])
 def test_clearly_slower_car_is_passed_from_far_away(lead_kph, nearest, farthest):
-  """The driver: below 95 km/h on the radar, start from far away instead of closing up first."""
+  """The driver: start right after the radar sees a slower car, from as far as it reaches."""
   assert nearest < drive_up(make(), lead_kph) < farthest
 
 
+def test_four_kmh_slower_is_enough_and_less_is_not():
+  def slower(shown_kph, **kw):  # the speeds of the cluster, 3 % above the real ones
+    return drive_up(make(diff=4, **kw), shown_kph * 0.97, v_kph=97.0, v_cruise_kph=100.0)
+  assert slower(96.0) is not None
+  assert slower(98.0) is None
+  assert slower(90.0, boost=10) > 150.0 > slower(90.0, boost=0) > 60.0  # without extra speed it takes too long from afar
+
+
 @pytest.mark.parametrize("lead_kph,kw", [
-  (96.0, {}),                       # only slightly slower: wait until it really holds us up
+  (103.0, {}),                      # only slightly slower: wait until it really holds us up
   (94.0, {"lead_radar": False}),    # the speed of a car that only the camera sees is a guess at this distance
   (94.0, {"v_cruise_kph": 100.0}),  # 97 km/h at that set speed: nothing to gain
   (94.0, {"limit_kph": 100.0}),
@@ -589,12 +598,22 @@ def test_no_early_pass(lead_kph, kw):
 
 def test_early_pass_waits_until_the_gap_matters():
   """Hardly closing in, or far beyond the range: the passing lane is not for driving along."""
-  ao = make()
-  inp = eligible(v_ego=95 * KPH, v_cruise_kph=110.0, lead_v=93 * KPH, lead_d=120.0, lead_radar=True)
+  ao = make(boost=0)
+  inp = eligible(v_ego=104 * KPH, v_cruise_kph=110.0, lead_v=104 * KPH, lead_d=120.0, lead_radar=True)
   out, _, _ = run(ao, inp, 10.0)
   assert out.lane == "NONE" and ao.block_reason == "느린앞차없음"
-  out, _, _ = run(ao, replace(inp, v_ego=110 * KPH, lead_v=70 * KPH, lead_d=160.0), 10.0)
+  out, _, _ = run(ao, replace(inp, v_ego=110 * KPH, lead_v=70 * KPH, lead_d=198.0), 10.0)
   assert out.lane == "NONE" and ao.block_reason == "느린앞차없음"
+
+
+@pytest.mark.parametrize("closing_kph,wait", [(18.0, 45.0), (0.0, 20.0)])
+def test_a_far_target_is_waited_for_while_we_come_up_to_it(closing_kph, wait):
+  ao = make()
+  ao.pass_start, ao.v_ego, ao.side_range = 0.0, 110 * KPH, 45.0
+  ao.target = SimpleNamespace(gap=90.0, speed=(110 - closing_kph) * KPH)
+  assert ao._target_beyond(wait - 1.0) and not ao._target_beyond(wait + 1.0)
+  ao.target.gap = 20.0  # the radar of the next lane must show it here
+  assert not ao._target_beyond(5.0)
 
 
 def test_short_dropouts_of_a_far_car_do_not_start_the_check_again():
@@ -612,7 +631,7 @@ def test_short_dropouts_of_a_far_car_do_not_start_the_check_again():
   assert ao.state == IDLE and out.lane == "ABORT"
 
 
-@pytest.mark.parametrize("lead_kph,wait", [(90.0, 10.0), (97.0, 20.0)])
+@pytest.mark.parametrize("lead_kph,wait", [(90.0, 10.0), (97.0, 10.0)])
 def test_next_clearly_slower_car_is_passed_sooner_after_a_return(lead_kph, wait):
   ao = make(boost=0)
   _, inp = complete_change(ao, start_overtake(ao), "left")
