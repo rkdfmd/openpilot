@@ -8,7 +8,8 @@ trap 'kill 0' INT TERM
 ROOT=$(git -C "$(dirname "$0")" rev-parse --show-toplevel); HERE=$ROOT/tools/lfa2_tests
 W=$(mkdir -p "$1" && realpath "$1"); shift
 cd "$ROOT"
-BASE=${UPSTREAM:-$(git merge-base HEAD upstream/carrot-wip)}
+MERGED=$(git rev-parse -q --verify MERGE_HEAD || echo HEAD)   # a merge that is not committed yet counts too
+BASE=${UPSTREAM:-$(git merge-base "$MERGED" upstream/carrot-wip)}
 
 if [ ! -e "$W/venv/ok" ]; then
   SUDO=$([ "$(id -u)" = 0 ] || echo sudo)
@@ -27,7 +28,7 @@ fi
 sync_tree() {  # name, file list on stdin comes from git
   rm -rf "$W/$1.new"; mkdir -p "$W/$1.new"; tar xf - -C "$W/$1.new"
   local key; key=$(cd "$W/$1.new" && find . -type f \( -name '*.cc' -o -name '*.h' -o -name '*.pyx' -o -name '*.pxd' -o -name '*.capnp' -o -name '*.dbc' \
-    -o -name 'SCons*' -o -name '*_mpc.py' -o -name '*_kf.py' -o -name 'services.py' \) -print0 | sort -z | xargs -0 cat "$HERE/build.sh" | sha1sum)
+    -o -name 'SCons*' -o -name '*_mpc.py' -o -name '*_kf.py' -o -name 'services.py' -o -name '_parser_update.py' \) -print0 | sort -z | xargs -0 cat "$HERE/build.sh" | sha1sum)
   if [ "$(cat "$W/$1.key" 2>/dev/null)" != "$key" ]; then
     rm -rf "${W:?}/$1" "$W/$1.key"; mv "$W/$1.new" "$W/$1"
     "$HERE/build.sh" "$W/$1" "$W/venv" > "$W/$1.build.log" 2>&1 || { tail -20 "$W/$1.build.log"; echo "빌드 실패: $W/$1.build.log"; exit 2; }
@@ -59,7 +60,7 @@ run_list() {  # tree, list file, out folder
 
 if [ $# -gt 0 ]; then printf '%s\n' "$@" > "$W/list"; else
   # Left out: needs a connected panda, downloads routes, or measures a real device.
-  git ls-files -co --exclude-standard 'openpilot/*test_*.py' 'opendbc_repo/opendbc/car/hyundai/tests/test_*.py' 'tools/*test_*.py' |
+  git ls-files -co --exclude-standard 'openpilot/*test_*.py' 'opendbc_repo/opendbc/car/hyundai/tests/test_*.py' 'opendbc_repo/opendbc/can/tests/test_*.py' 'tools/*test_*.py' |
     grep -vE 'pandad/tests/|process_replay|car/tests/test_models|selfdrive/test/|test_onroad|hardware/|camerad/|modeld/tests/test_(modeld|parallax_early)' | sort -u > "$W/list"
 fi
 echo "시험 파일 $(wc -l < "$W/list")개"
