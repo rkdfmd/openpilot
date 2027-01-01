@@ -130,7 +130,7 @@ def test_never_right_without_a_proper_lane_there(road, there, setting):
 
 def test_exit_or_merging_lane_that_began_a_moment_ago_does_not_count():
   # First a solid line beside a lane, or lane 2 of 2 with nothing to the right: then the new lane is not one of the road's.
-  for prob, metres, lane in ((0.9, 1300.0, "LEFT"), (0.9, 1800.0, "RIGHT"), (0.2, 3300.0, "LEFT"), (0.2, 9800.0, "LEFT"), (0.2, 10300.0, "RIGHT")):
+  for prob, metres, lane in ((0.9, 1300.0, "LEFT"), (0.9, 1800.0, "RIGHT"), (0.2, 3300.0, "LEFT"), (0.2, 5800.0, "LEFT"), (0.2, 6300.0, "RIGHT")):
     ao = make()
     inp = drive(ao, 1000.0, right_line_raw=11, right_lane_prob=prob)
     _, _, inp = run(ao, replace(inp, right_line_raw=10, right_lane_prob=0.9, right_leads=((60.0, -5.0),)), metres / (100 * KPH) - 7.0)
@@ -144,10 +144,10 @@ def test_outer_line_missing_for_a_moment_in_a_tunnel_makes_no_new_lane():
   for prob, cars, seconds in ((0.9, (), 1.0), (0.3, (), 1.8), (0.9, (), 1.0), (0.3, ((20.0, -2.0),), 8.0), (0.3, (), 1.8)):
     _, _, inp = run(ao, replace(inp, right_line_raw=11, right_lane_prob=prob, right_leads=cars), seconds)
   _, _, inp = run(ao, replace(inp, right_line_raw=10, right_lane_prob=0.9), 1.0)
-  assert not ao.right_lane.lanes[0].added and 700.0 < ao.right_lane.remaining < 800.0
+  assert not ao.right_lane.lanes[0].added and 300.0 < ao.right_lane.remaining < 400.0
 
 
-@pytest.mark.parametrize("prob, again", ((0.9, 800.0), (0.2, 1500.0)))
+@pytest.mark.parametrize("prob, again", ((0.9, 400.0), (0.2, 1500.0)))
 def test_known_lane_counts_again_soon_after_a_solid_line(prob, again):
   """Tunnels, bridges and junctions have solid lines every few kilometres; the outer line is not always seen there."""
   ao = make()
@@ -165,13 +165,13 @@ def test_known_lane_is_forgotten_after_a_long_solid_line():
   inp = drive(ao)
   _, _, inp = run(ao, replace(inp, right_line_raw=11, right_lane_prob=0.2), 70.0)
   _, _, inp = run(ao, replace(inp, right_line_raw=10, right_lane_prob=0.9), 1.0)
-  assert ao.right_lane.remaining > 9900.0
+  assert ao.right_lane.remaining > 5900.0
 
 
 def test_lane_nobody_uses_may_be_closed():
   """A shoulder lane is long as well, and always empty while it is closed."""
   ao = make()
-  _, _, inp = run(ao, lane_two(), 200.0)
+  _, _, inp = run(ao, lane_two(right_edge_m=4.0), 200.0)  # the edge of the road is right behind it
   out, _, inp = run(ao, replace(inp, **SLOW_LEAD, left_bsd=True), 5.2)
   assert out.lane == "NONE" and ao.block_reason == "왼쪽BSD·오른쪽차로미사용"
   _, _, inp = run(ao, replace(inp, right_leads=((90.0, 0.0), (40.0, -25.0))), 1.0)  # a glimpse is not enough, 0 km/h no car
@@ -195,8 +195,41 @@ def test_reason_for_not_using_the_right_lane_yet_is_shown():
   _, _, inp = run(ao, lane_two(), 250.0 / (100 * KPH))
   _, _, inp = run(ao, replace(inp, **SLOW_LEAD, left_leads=((60.0, 0.0),)), 2.0)
   assert ao.block_reason == "왼쪽차로느림·오른쪽차로확인1.2km"
-  run(ao, replace(inp, left_leads=()), 6.0)
+  run(ao, replace(inp, left_leads=()), 2.0)
   assert ao.side == "left" and ao.right_reason.startswith("오른쪽차로확인1.")
+
+
+@pytest.mark.parametrize("road, metres, lane", [
+  ({"right_edge_m": 6.0}, 1600.0, "RIGHT"),            # a hard shoulder beyond it: an ordinary lane, also when it is empty
+  ({"right_edge_m": 4.0}, 9000.0, "LEFT"),             # it lies where the shoulder should be
+  ({}, 1700.0, "LEFT"), ({}, 2300.0, "RIGHT"),         # no clear edge: after a longer way
+  ({"lane": 2, "lane_count": 3}, 1600.0, "RIGHT"),     # the map knows it
+])
+def test_an_empty_right_lane_comes_first(road, metres, lane):
+  ao = make()
+  _, _, inp = run(ao, lane_two(**road), metres / (100 * KPH))
+  out, _, _ = run(ao, replace(inp, **SLOW_LEAD), 5.2)
+  assert out.lane == lane
+
+
+@pytest.mark.parametrize("road, lane", [
+  ({"right_edge_m": 9.5}, "RIGHT"), ({"right_edge_m": 6.5}, "NONE"), ({}, "NONE"),
+  ({"lane": 1, "lane_count": 3}, "RIGHT"), ({"lane": 1, "lane_count": 2, "right_edge_m": 9.5}, "NONE"),
+])
+def test_from_the_leftmost_lane_only_with_two_more_on_the_right(road, lane):
+  ao = make()
+  _, _, inp = run(ao, lane_two(left_line_raw=21, **road), 60.0)
+  out, _, _ = run(ao, replace(inp, **SLOW_LEAD), 5.2)
+  assert out.lane == lane
+
+
+def test_a_bridge_without_a_shoulder_does_not_close_a_known_lane():
+  ao = make()
+  _, _, inp = run(ao, lane_two(right_edge_m=6.0), 40.0)
+  _, _, inp = run(ao, replace(inp, right_edge_m=4.0), 12.0)
+  assert ao.right_lane.ordinary
+  _, _, inp = run(ao, replace(inp, right_edge_m=4.0), 10.0)
+  assert not ao.right_lane.ordinary
 
 
 def test_bus_lane_on_the_left_leaves_only_the_right():

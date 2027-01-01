@@ -15,6 +15,7 @@ from openpilot.selfdrive.carrot.auto_overtake import (
 from openpilot.selfdrive.carrot.auto_overtake_button import OVERTAKE_ACTIVE_PARAM
 from openpilot.selfdrive.carrot.auto_overtake_tracks import ONCOMING_SPEED, side_cars
 from openpilot.selfdrive.carrot.auto_overtake_road import RightLaneAhead
+from openpilot.selfdrive.carrot.lane_guide import EDGE_STD_MAX
 from openpilot.selfdrive.carrot.lane_guide_serv import LaneGuideServMixin
 from openpilot.selfdrive.carrot.signal_road_policy import navi_motorway
 from openpilot.selfdrive.controls.lib.desire_lib.roadside import cars_beside
@@ -281,6 +282,9 @@ class AutoOvertakeServMixin(LaneGuideServMixin):
     right_leads = side_leads((*radar.leadsRight, radar.leadRight), NEXT_LANE_MAX_M) + raw_right
     right_cars = right_leads + raw_more + side_leads(l for l in hugging if float(l.dPath) < -CENTER_OFFSET_M)
     right_width = [b - a for x, a, b in zip(lines[2].x, lines[2].y, lines[3].y, strict=True) if x <= RIGHT_LANE_LOOK_M] if len(lines) >= 4 else []
+    edges, stds = model.roadEdges, list(model.roadEdgeStds)
+    right_edge = [e - a for x, a, e in zip(lines[2].x, lines[2].y, edges[1].y, strict=True) if x <= RIGHT_LANE_LOOK_M] \
+      if len(lines) >= 4 and len(edges) == len(stds) == 2 and stds[1] <= EDGE_STD_MAX and len(edges[1].y) == len(lines[2].y) else []
 
     return OvertakeInput(
       now=now,
@@ -302,6 +306,7 @@ class AutoOvertakeServMixin(LaneGuideServMixin):
       left_lane_prob=float(probs[0]) if probs else 0.0,
       right_lane_prob=float(probs[3]) if len(probs) >= 4 else 0.0,
       right_lane_width=(float(min(right_width)), float(max(right_width))) if right_width else (),
+      right_edge_m=float(min(right_edge)) if right_edge else math.nan,
       left_line_m=-float(lines[1].y[0]) if has_lines else None,
       right_line_m=float(lines[2].y[0]) if has_lines else None,
       lines_sure=len(probs) >= 3 and min(probs[1], probs[2]) >= 0.5,

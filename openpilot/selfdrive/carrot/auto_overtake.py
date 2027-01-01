@@ -230,6 +230,7 @@ class OvertakeInput:
   left_lane_prob: float = 0.0     # model left outer line probability
   right_lane_prob: float = 0.0    # model right outer line probability
   right_lane_width: tuple = ()    # (narrowest, widest) right lane ahead
+  right_edge_m: float = math.nan  # from our right line to the edge of the road, nan = not clear
   right_end_m: float = math.inf   # the lane on the right ends or becomes an exit there
   home_end_m: float = math.inf    # the same, about to happen: no return into it
   left_line_m: float | None = None   # car centre to the left / right line of the current lane
@@ -589,17 +590,20 @@ class AutoOvertake:
   def _right_lane_reason(self, inp):
     """Why the lane on the right is not used, "" when it is an open lane of the road. None: no lane or no third one.
 
-    A white dashed or a blue (bus-only) line on the left stands for a lane there. Lane data can only deny it.
+    A white dashed or a blue (bus-only) line on the left stands for a lane there. In the leftmost lane the map or the room
+    up to the edge of the road has to show two more lanes on the right.
     """
     if 0 < inp.lane_count < 3 or 0 < inp.lane_count < 15 and inp.lane == inp.lane_count:
       return None
-    if not (self.line["left"].code in DASHED_LINES or inp.left_line_raw // 10 == 3) or self.line["right"].code not in DASHED_LINES:
+    mapped = 0 < inp.lane < inp.lane_count < 15  # a lane of the road by the map, there are three at least
+    three = mapped or self.line["left"].code in DASHED_LINES or inp.left_line_raw // 10 == 3 or 3 <= inp.lane_count < 15 or self.right_lane.third
+    if not three or self.line["right"].code not in DASHED_LINES:
       return None
     checks = (
       (not _finite(inp.right_end_m), f"오른쪽차로끝{inp.right_end_m:.0f}m"),
       (inp.now >= self.right_blocked_until, "오른쪽재시도대기"),
       (self.right_lane.remaining <= 0, f"오른쪽차로확인{max(0.1, self.right_lane.remaining / 1000):.1f}km"),
-      (self.right_lane.in_use, "오른쪽차로미사용"),
+      (mapped or self.right_lane.ordinary, "오른쪽차로미사용"),
       (not self._right_shape_lost(inp), "오른쪽차로인식"),
     )
     return next((reason for ok, reason in checks if not ok), "")
@@ -849,7 +853,8 @@ class AutoOvertake:
       self.line[side].update(now, raw, inp.v_ego, cars if inp.radar_ok else (), changing or self.position.shift != shift_was,
                              ours=side == "right" and self.state == PASSING and self.position.shift == -1, motorway=inp.highway)
     self.right_lane.update(now, inp.v_ego, self.line["right"].raw in DASHED_LINES or self.line["right"].code in DASHED_LINES,
-                           self._right_shape_ok(inp), traffic, self.position.shift - shift_was, changing, lost=self.position.unclear)
+                           self._right_shape_ok(inp), traffic, self.position.shift - shift_was, changing, lost=self.position.unclear,
+                           width=inp.right_lane_width[0] if inp.right_lane_width else math.nan, edge=inp.right_edge_m)
     self.passed_car.update(now, inp.v_ego, inp.left_leads, inp.radar_ok, changing or self.position.shift != shift_was)
     ahead = ((inp.lead_d, inp.lead_v - inp.v_ego),) if self.state == CHANGE_LEFT and inp.lead_status else ()
     self.target.update(now, inp.v_ego, (*inp.right_leads, *inp.right_cars, *ahead) if inp.radar_ok else ())

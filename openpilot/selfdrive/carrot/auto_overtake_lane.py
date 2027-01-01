@@ -73,6 +73,9 @@ class _Lane:
   used_at: float = -math.inf
   need: float = 0.0               # metres to drive beside it
   known: bool = False             # it has counted as a lane of the road before
+  room: float = 0.0               # seconds with the hard shoulder seen beyond it, less those with the edge right behind it
+  third: float = 0.0              # the same with room for one more lane beyond it
+  unsure_m: float = 0.0           # metres without a clear edge of the road
 
 
 class RightLane:
@@ -80,16 +83,21 @@ class RightLane:
 
   An exit, merging, climbing or shoulder lane looks like any other empty lane behind a dashed line, but it began a short
   while ago, often where nothing had been to the right of us before. A shoulder lane may go on for long, but nobody uses
-  it while it is closed. Remembered per lane, so that a pass on the left does not start it all over again.
+  it while it is closed, and the edge of the road is right behind it. With a hard shoulder beyond it, it is an ordinary lane, also
+  when it is empty at night. Remembered per lane, so that a pass on the left does not start it all over again.
   """
   SEEN_M = 1500.0   # driven beside it: longer than most of them
-  ADDED_M = 10000.0 # the same for a lane that began beside us: climbing lanes
-  AGAIN_M = 800.0   # a known lane that stayed in view beside a solid line (bridge, tunnel, junction): longer than an exit
+  ADDED_M = 6000.0  # the same for a lane that began beside us: climbing lanes
+  AGAIN_M = 400.0   # a known lane that stayed in view beside a solid line (bridge, tunnel, junction): longer than an exit
   ABSENT_S = 2.0    # neither a lane nor a car to be seen beyond the solid line
   GAP_S = 2.0       # a worn line or a single wrong reading
   AWAY_S = 60.0     # in another lane this long: the road may have changed
   USED_S = 3.0
   UNUSED_S = 600.0  # nobody there for this long: it may be closed by now
+  SHOULDER_M = 1.5  # room beyond the lane
+  ROOM_S = 2.0
+  ROOM_MAX_S = 20.0 # a bridge or a tunnel without a shoulder does not change it at once
+  UNSURE_M = 2000.0 # without a clear edge this long
 
   def __init__(self):
     self.lanes = {}               # 0: the lane beside us where we began, +1: one further to the right
@@ -120,7 +128,31 @@ class RightLane:
   def in_use(self):
     return self.lanes.get(self.index, _Lane()).used >= self.USED_S
 
-  def update(self, now, v_ego, dashed, visible, traffic, step=0, changing=False, lost=False):
+  @property
+  def ordinary(self):
+    """Open to traffic: cars drive there, or it does not lie where the shoulder should be."""
+    lane = self.lanes.get(self.index, _Lane())
+    return self.in_use or lane.room >= self.ROOM_S or lane.unsure_m >= self.UNSURE_M
+
+  @property
+  def third(self):
+    """One more lane beyond it: three lanes at least, also while we are in the leftmost one."""
+    return self.lanes.get(self.index, _Lane()).third >= self.ROOM_S
+
+  def _look_beyond(self, lane, elapsed, metres, width, edge):
+    """width: of the lane beside us. edge: from our line to the edge of the road, nan when it is not clear."""
+    if not math.isfinite(edge):
+      lane.unsure_m += metres
+      return
+    if not math.isfinite(width):
+      return
+    for name, lanes in (("room", 1), ("third", 2)):
+      wide = edge >= lanes * width + self.SHOULDER_M
+      setattr(lane, name, min(self.ROOM_MAX_S, max(0.0, getattr(lane, name) + (elapsed if wide else -elapsed))))
+    if edge < width + self.SHOULDER_M:
+      lane.unsure_m = 0.0
+
+  def update(self, now, v_ego, dashed, visible, traffic, step=0, changing=False, lost=False, width=math.nan, edge=math.nan):
     """`step`: lanes crossed in this frame. `lost`: no clear lines for so long that we may be in another lane."""
     elapsed, self.last = now - self.last, now
     if lost:
@@ -145,13 +177,16 @@ class RightLane:
         need = self.SEEN_M if self.absent else self.AGAIN_M
       else:
         need = self.ADDED_M if self.absent else self.SEEN_M
-      lane = self.lanes[self.index] = _Lane(added=self.absent and not known, need=need, known=known)
+      beyond = {"room": lane.room, "third": lane.third, "unsure_m": lane.unsure_m} if known else {}
+      lane = self.lanes[self.index] = _Lane(added=self.absent and not known, need=need, known=known, **beyond)
     self.absent_since, self.absent = None, False
     lane.seen = now
     if changing or not (0.0 < elapsed < 0.5 and math.isfinite(v_ego)):
       return
-    lane.metres += max(0.0, v_ego) * elapsed
+    metres = max(0.0, v_ego) * elapsed
+    lane.metres += metres
     lane.known |= lane.metres >= lane.need
+    self._look_beyond(lane, elapsed, metres, width if visible else math.nan, edge)
     if traffic:
       lane.used += elapsed
       lane.used_at = now
