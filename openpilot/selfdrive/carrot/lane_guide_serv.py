@@ -100,6 +100,10 @@ class LaneGuideServMixin:
       ego.left.forget()
     ego.right.forget()
 
+  def _lane_guide_lines(self, inp, now):
+    line = self.auto_overtake.line
+    return line["left"].steady(now, inp.left_line_raw), line["right"].steady(now, inp.right_line_raw)
+
   def _lane_guide_view(self, sm, inp, now, highway):
     model = sm['modelV2']
     lines, edges, stds = model.laneLines, model.roadEdges, list(model.roadEdgeStds)
@@ -117,7 +121,7 @@ class LaneGuideServMixin:
         found = float(np.mean(left - np.asarray(edges[0].y)[near])), float(np.mean(np.asarray(edges[1].y)[near] - right))
         edge_m = [m if std <= EDGE_STD_MAX and math.isfinite(m) else None for m, std in zip(found, stds[:2], strict=True)]
     return RoadView(
-      now=now, v_ego=inp.v_ego, highway=highway, valid=inp.lines_sure, line_raw=(inp.left_line_raw, inp.right_line_raw),
+      now=now, v_ego=inp.v_ego, highway=highway, valid=inp.lines_sure, line_raw=self._lane_guide_lines(inp, now),
       outer_prob=(inp.left_lane_prob, inp.right_lane_prob), edge_m=tuple(edge_m), width=width if math.isfinite(width) else 3.5,
       step=self.lane_guide_step, lost=position.unclear and changing)
 

@@ -544,3 +544,27 @@ def test_app_update_preserves_local_lane_and_boost_commands():
   assert (serv.carrotCmdIndex, serv.carrotCmd, serv.carrotArg) == (55, "DISPLAY", "MAP")
   serv._overtake_write("BOOST", "5")
   assert (serv.carrotCmd, serv.carrotArg) == ("BOOST", "5")
+
+
+def test_gates_that_take_turns_are_shown_as_one_steady_text():
+  serv, now, shown = Serv(), 100.0, []
+  def show(text, seconds, ready=False, line=True):
+    nonlocal now
+    for _ in range(round(seconds / 0.05)):
+      now += 0.05
+      got = serv._steady_gate(text, now, ready, line)
+      if not shown or shown[-1] != got:
+        shown.append(got)
+  for _ in range(20):
+    show("대기:왼쪽차선색확인", 0.3)
+    show("대기:왼쪽차로인식·오른쪽차로미사용", 0.4)
+  assert shown == ["대기:왼쪽차선색확인"]
+  show("대기:지나온차55m", 1.0, line=False)
+  show("대기:지나온차54m", 0.05, line=False)
+  assert shown[1:] == ["대기:지나온차55m", "대기:지나온차54m"]  # another gate that lasts, and its numbers at once
+  show("준비:왼쪽", 0.05, ready=True)
+  show("대기:왼쪽차로인식", 0.3)
+  show("준비:왼쪽", 0.05, ready=True)
+  assert shown[3:] == ["준비:왼쪽"]
+  show("대기:왼쪽BSD", 0.05, line=False)
+  assert shown[4:] == ["대기:왼쪽BSD"]  # a car: at once

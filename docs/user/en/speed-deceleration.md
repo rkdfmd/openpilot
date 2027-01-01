@@ -390,6 +390,7 @@ A red light is answered early as follows. There is no separate setting; this app
 
 - If the vehicle ahead drives on through the light, a stop that the model plans for at least 0.3 seconds begins anyway. If that vehicle slows down, control returns to following it.
 - From 82 to 92 km/h it stops only if the model plans to lose more than half of the speed. Detection stops at 92 km/h.
+- Signal detection is also suspended without a road class from the navigation app when the speed limit of the road is 100 km/h or more and you drive at 60 km/h or more: such roads have no traffic lights.
 - When motorway driving suspends signal detection, the system clears previous signal timing and flash history. When detection resumes, it evaluates the new driving plan. If a signal briefly disappears and returns, the current plan supplies the stopping distance correction.
 - The planner considers predicted stops within 150 m at 60 km/h and 190 m at 80 km/h. Actual detection depends on when the model predicts a stop. Earlier detection allows gentler initial braking.
 - Once detected, it slows at once and evenly by the amount needed to reach the stop line. It never weakens the existing braking.

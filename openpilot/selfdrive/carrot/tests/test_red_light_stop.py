@@ -9,7 +9,7 @@ from openpilot.cereal import car as car_msg, log
 from openpilot.common.realtime import DT_MDL
 from openpilot.selfdrive.carrot import carrot_functions as module
 from openpilot.selfdrive.carrot.carrot_functions import CarrotPlanner, TrafficState, XState
-from openpilot.selfdrive.carrot.red_light_stop import CONFIRM_FRAMES, GAP_FRAMES, KNOWN_MAX, SEEN_BP, SETTLE_FRAMES, SAY_FRAMES, EvenStop, FlashWatch, RedLightWatch, beyond_plan, \
+from openpilot.selfdrive.carrot.red_light_stop import CONFIRM_FRAMES, GAP_FRAMES, KNOWN_MAX, SEEN_BP, SETTLE_FRAMES, SAY_FRAMES, EvenStop, FlashWatch, RedLightWatch, beyond_plan, fast_road, \
   distance_ratio, full_distance
 from openpilot.selfdrive.modeld.constants import ModelConstants
 from openpilot.selfdrive.carrot.traffic_stop import TrafficStopModelLeadMatcher
@@ -319,6 +319,16 @@ def test_recovered_stop_distance_across_far_range(kph):
   for distance in (49., 50., 119., 120., 135., 150., 160., 170., 200.):
     shortened = distance * distance_ratio(distance, ratio)
     assert full_distance(shortened, ratio) == pytest.approx(distance, abs=.01)
+
+
+@pytest.mark.parametrize("limit, kph, app, expected", [(110, 85, 2, True), (100, 61, 1, True), (80, 85, 2, False), (110, 50, 2, False), (110, 85, 0, False)])
+def test_no_traffic_lights_on_a_motorway_without_a_road_class(limit, kph, app, expected):
+  class SM(dict):
+    alive = valid = {"carrotMan": True}
+  sm = SM(carrotMan=NS(activeCarrot=app, nRoadLimitSpeed=limit), carState=NS(vEgo=kph / 3.6))
+  assert fast_road(sm) is expected
+  sm.valid = {"carrotMan": False}
+  assert not fast_road(sm) and not fast_road({})
 
 
 def test_motorway_break_requires_new_confirmation(planner, monkeypatch):

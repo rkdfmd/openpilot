@@ -73,7 +73,7 @@ class PassedCar:
 
   def __init__(self):
     self.gap = None     # metres behind us
-    self.speed = 0.0
+    self.speed = self.v_ego = 0.0
     self.nearest = None
     self.last = -math.inf
 
@@ -82,6 +82,7 @@ class PassedCar:
     if moved or not math.isfinite(v_ego):
       self.gap = self.nearest = None
       return
+    self.v_ego = v_ego
     if self.gap is not None:
       self.gap += (v_ego - self.speed) * min(elapsed, 0.5)
       if not 0.0 <= self.gap <= self.FORGET_M:

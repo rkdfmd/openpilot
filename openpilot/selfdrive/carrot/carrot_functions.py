@@ -558,10 +558,10 @@ class CarrotPlanner:
 
   def update(self, sm, v_cruise_kph, mode, *, signal_observation=None, signal_context=None,
              start_observation=None, start_context=None, prepare_observation=None, prepare_context=None):
-    from openpilot.selfdrive.carrot.red_light_stop import in_tunnel  # lfa2
+    from openpilot.selfdrive.carrot.red_light_stop import fast_road, in_tunnel  # lfa2
     from openpilot.selfdrive.carrot.signal_road_policy import signal_detection_suspended
     from openpilot.selfdrive.carrot.signal_assist import departed_signal_stop
-    suspended = signal_detection_suspended(sm)
+    suspended = signal_detection_suspended(sm) or fast_road(sm)  # lfa2
     if suspended != self.signal_detection_suspended:
       self.vFilter = MyMovingAverage(10)
       self.stopSignCount = self.startSignCount = 0

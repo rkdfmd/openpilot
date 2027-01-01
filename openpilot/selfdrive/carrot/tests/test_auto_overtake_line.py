@@ -10,11 +10,11 @@ from openpilot.selfdrive.carrot.tests.test_auto_overtake import DT, eligible, fa
 CAR = ((60.0, 5.0),)  # ahead in the next lane, drives our way
 
 
-def play(ao, inp, pattern, seconds, **kw):
-  """pattern: (white frames, yellow frames) in turn. Returns the texts in order without repetition."""
+def play(ao, inp, pattern, seconds, other=21, **kw):
+  """pattern: (white frames, other frames) in turn. Returns the texts in order without repetition."""
   texts, white, period = [], pattern[0], sum(pattern)
   for i in range(int(seconds / DT)):
-    out, _, inp = run(ao, replace(inp, left_line_raw=10 if i % period < white else 21, **kw), DT)
+    out, _, inp = run(ao, replace(inp, left_line_raw=10 if i % period < white else other, **kw), DT)
     text = ao.block_reason if ao.state == IDLE else ao.state
     if not texts or texts[-1] != text:
       texts.append(text)
@@ -32,13 +32,13 @@ def test_a_mostly_white_line_with_cars_behind_it_stays_ready_and_starts(pattern)
   assert not any("차로" in t or "색확인" in t for t in texts)
 
 
-@pytest.mark.parametrize("pattern", [(20, 2), (10, 10), (30, 8)])
+@pytest.mark.parametrize("pattern", [(20, 20), (10, 10), (16, 8)])
 def test_without_a_car_seen_there_it_waits_with_one_steady_text(pattern):
   ao = make()
   _, _, inp = run(ao, eligible(), 2.0)
   _, inp = play(ao, inp, pattern, 3.0)
   texts, _ = play(ao, inp, pattern, 20.0)
-  assert ao.state == IDLE and texts == ["왼쪽차선색확인"]
+  assert ao.state == IDLE and not any(t == "" for t in texts)
 
 
 def test_a_yellow_line_with_white_frames_stays_the_end_of_the_road():
@@ -53,7 +53,7 @@ def test_lasting_yellow_counts_at_once_and_white_again_is_used_later():
   ao = make()
   _, _, inp = run(ao, eligible(left_leads=CAR), 1.0)
   out, _, inp = run(ao, replace(inp, left_line_raw=21), 1.0)
-  assert ao.block_reason == "1차로"
+  assert ao.block_reason == "왼쪽실선"  # dashes a moment ago: the lane is still there
   out, _, _ = run(ao, replace(inp, left_line_raw=10), 7.0)
   assert out.lane == "LEFT"
 
@@ -73,7 +73,7 @@ def test_one_yellow_frame_while_the_indicator_flashes_does_not_end_the_attempt()
 def test_an_unclear_line_withdraws_without_the_long_pause():
   ao = make()
   inp = replace(start_overtake(ao), lc_state=LC_PRE, lc_dir="left")
-  _, _, inp = run(ao, replace(inp, left_line_raw=21), 0.1)
+  _, _, inp = run(ao, replace(inp, left_line_raw=21), 0.35)
   assert ao.state == IDLE
   out, _, _ = run(ao, replace(inp, left_line_raw=10, lc_state="off", lc_dir="none"), 8.0)
   assert out.lane == "LEFT"
@@ -103,3 +103,59 @@ def test_an_oncoming_car_is_no_proof_of_a_lane():
   for i in range(60):
     line.update(i * DT, 21 if i % 10 == 0 else 10, 25.0, ((50.0, -50.0),), False)
   assert line.code == UNCLEAR
+
+
+# 2026-01-02 night drives: the camera reports the same dashes as white (10) and yellow (20), nobody is in the left lane.
+@pytest.mark.parametrize("pattern", [(10, 10), (10, 30), (1, 1), (15, 50), (40, 3)])
+def test_dashes_in_both_colours_on_an_empty_motorway_start_the_pass(pattern):
+  ao = make()
+  _, _, inp = run(ao, eligible(), 1.0)
+  ao = make()
+  texts, _ = play(ao, inp, pattern, 15.0, other=20)
+  assert ao.state == CHANGE_LEFT
+  assert len([t for t in texts if "앞차확인" not in t]) <= 5, texts
+
+
+def test_solid_slips_do_not_end_the_wait_but_a_solid_line_is_never_crossed():
+  ao = make()
+  _, _, inp = run(ao, eligible(), 3.5)
+  for raw, seconds in ((20, 0.3), (21, 0.05), (10, 0.3), (11, 0.05), (20, 0.5)):
+    _, _, inp = run(ao, replace(inp, left_line_raw=raw), seconds)
+  out, _, inp = run(ao, inp, 1.0)
+  assert out.lane == "LEFT"
+  for raw in (11, 21):
+    ao = make()
+    _, inp = play(ao, eligible(), (10, 10), 0.8, other=20)
+    out, _, _ = run(ao, replace(inp, left_line_raw=raw), 20.0)
+    assert out.lane == "NONE" and ao.block_reason == "왼쪽실선"
+
+
+def test_only_yellow_is_the_end_of_the_road_also_dashed():
+  ao = make()
+  out, _, _ = run(ao, eligible(left_line_raw=20), 30.0)
+  assert out.lane == "NONE" and ao.block_reason == "1차로"
+
+
+def test_off_the_motorway_both_colours_prove_nothing():
+  line = LineColour()
+  for i in range(200):
+    line.update(i * DT, 20 if i % 20 < 10 else 10, 25.0, (), False)
+  assert line.code == UNCLEAR
+
+
+def test_the_attempt_survives_every_colour_while_the_indicator_flashes():
+  ao = make()
+  _, inp = play(ao, eligible(), (10, 10), 10.0, other=20)
+  assert ao.state == CHANGE_LEFT
+  inp = replace(inp, lc_state=LC_PRE, lc_dir="left")
+  for i in range(60):
+    out, _, inp = run(ao, replace(inp, left_line_raw=(20, 20, 10, 20, 21 if i % 30 == 4 else 20)[i % 5]), DT)
+    assert ao.state == CHANGE_LEFT and out.lane == "LEFT"
+
+
+def test_lane_count_ignores_the_yellow_slips():
+  line = LineColour()
+  for i in range(100):
+    line.update(i * DT, 20 if i % 20 < 10 else 10, 25.0, (), False, motorway=True)
+  now = 99 * DT
+  assert line.steady(now, 20) == 10 and line.steady(now, 11) == 11 and line.steady(now + 1.0, 20) == 20

@@ -30,6 +30,7 @@ SHOULDER_TAU_S = 2.0
 HOME_LANE_S = 600.0     # the lane that a pass has left is still there this much later
 EDGE_STD_MAX = 0.4      # a road edge that the model is sure of
 LANE_MIN_M = 2.5
+YELLOW_DASHES = (20, 25)
 
 
 def _dashed(side):
@@ -86,9 +87,11 @@ class AutoOvertakeDesireMixin:
     The blind spot is also remembered for a while after it got dark. That car is the one just passed, and the return is only
     requested once it has measurably fallen back or the return delay is over: then it does not hold the indicator any more."""
     self.overtake_home = max(0, self.overtake_home - 1)
+    if self._overtake_requested(carrotMan):
+      self._yellow_dashes(self.left if carrotMan.carrotArg == "LEFT" else self.right)
     side = self.right
     if not (self.overtake_home and self._overtake_requested(carrotMan) and carrotMan.carrotArg != "LEFT" and
-            side.lane_line_info_raw in (10, 15)):
+            side.lane_line_info_raw in (10, 15, *YELLOW_DASHES)):
       return
     if not side.lane_change_available_geom:
       stds = list(modeldata.roadEdgeStds)
@@ -98,6 +101,13 @@ class AutoOvertakeDesireMixin:
     if not side.bsd_detected_now and carrotMan.carrotArg == "RIGHT":
       side.bsd_hold_counter = 0
     side.lane_change_available = not side.side_object_detected and (side.bsd_hold_counter == 0 or self.laneChangeBsd < 0)
+
+  def _yellow_dashes(self, side):
+    """The camera of the car reports the same dashed line in white and in yellow. AutoOvertake asks for the change only
+    while it is sure that a lane lies behind the line (auto_overtake_line.py): the colour of one frame must not stop it."""
+    if side.lane_line_info_raw in YELLOW_DASHES and (side.lane_available or side.edge_available):
+      side.lane_change_available_geom = True
+      side.lane_change_available = not side.side_object_detected and (side.bsd_hold_counter == 0 or self.laneChangeBsd < 0)
 
   def _right_atc_ready(self, side, opening, inputs_clear, dashed_ready):
     # Losing a marking (11 -> 0) can look like a dashed edge. Require an actual opening.

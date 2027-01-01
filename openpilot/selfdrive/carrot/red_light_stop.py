@@ -51,6 +51,8 @@ STEADY_FRAMES = 30         # longer than any flash: this is a red light, also if
 FORGET_FRAMES = 60
 SAY_FRAMES = 18            # "stopping" is said once the stop is certain
 TUNNEL_FRAMES = 30         # rows of red tail lights and lane lamps in a tunnel look like a light for a moment
+MOTORWAY_LIMIT_KPH = 100   # no road with this speed limit has traffic lights
+MOTORWAY_MPS = 60 / 3.6    # slower than this we may have left it before the navigation tells
 TUNNEL_NAMES = ("터널", "지하차도", "tunnel", "Tunnel")
 
 
@@ -62,6 +64,16 @@ def in_tunnel(sm):
     if sm.alive['carrotMan'] and sm.valid['carrotMan'] and any(name in sm['carrotMan'].szPosRoadName for name in TUNNEL_NAMES):
       return True
     return bool(sm.alive['carrotNavi'] and sm.valid['carrotNavi'] and sm['carrotNavi'].connected and sm['carrotNavi'].vehicle.virtualGps)
+  except (AttributeError, KeyError, TypeError):
+    return False
+
+
+def fast_road(sm):
+  """On a motorway by the speed limit of the running navigation app, which may not send a road class. Red tail lights and
+  signs look like a red light there."""
+  try:
+    return bool(sm.alive['carrotMan'] and sm.valid['carrotMan'] and sm['carrotMan'].activeCarrot >= 1 and
+                sm['carrotMan'].nRoadLimitSpeed >= MOTORWAY_LIMIT_KPH and sm['carState'].vEgo >= MOTORWAY_MPS)
   except (AttributeError, KeyError, TypeError):
     return False
 

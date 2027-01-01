@@ -154,9 +154,25 @@ class TestReturnWithAHiddenLine:
     assert self.allowed()
 
   @pytest.mark.parametrize("name, value", [("side_object_detected", True), ("lane_line_info_raw", 11),
-                                           ("lane_line_info_raw", 20), ("lane_line_info_raw", 0), ("dist_to_edge", 1.5)])
+                                           ("lane_line_info_raw", 21), ("lane_line_info_raw", 0), ("dist_to_edge", 1.5)])
   def test_never_past_a_car_a_line_or_the_edge(self, name, value):
     setattr(self.helper.right, name, value)
+    assert not self.allowed()
+
+  def test_yellow_dashes_do_not_stop_what_auto_overtake_asks_for(self):
+    """The camera reports the same dashes in both colours; only a requested change looks past the colour."""
+    self.helper.overtake_home = 0
+    for side, arg in ((self.helper.left, "LEFT"), (self.helper.right, "RIGHT")):
+      self.carrot.carrotArg = arg
+      side.side_object_detected, side.bsd_hold_counter = False, 0
+      for raw, lane, car, expected in ((20, True, False, True), (25, True, False, True), (21, True, False, False),
+                                       (20, False, False, False), (20, True, True, False)):
+        side.lane_line_info_raw, side.lane_available, side.edge_available, side.side_object_detected = raw, lane, False, car
+        side.lane_change_available = side.lane_change_available_geom = False
+        self.helper._overtake_geometry(self.model, self.carrot)
+        assert side.lane_change_available is expected
+    self.carrot.carrotArg = "NONE"
+    side.side_object_detected = side.lane_change_available = False
     assert not self.allowed()
 
   @pytest.mark.parametrize("arg, lit, expected", [("RIGHT", False, True), ("RIGHT", True, False), ("RIGHT_NOW", False, False)])

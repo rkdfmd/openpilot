@@ -249,7 +249,7 @@ def test_request_cancelled_before_start_and_start_timeout():
 def test_left_line_turning_yellow_before_start_aborts():
   ao = make()
   inp = start_overtake(ao)
-  out, _, inp = run(ao, replace(inp, lc_state=LC_PRE, lc_dir="left", left_line_raw=20), 0.2)
+  out, _, inp = run(ao, replace(inp, lc_state=LC_PRE, lc_dir="left", left_line_raw=21), 0.35)
   assert ao.state == IDLE and out.lane in WITHDRAWN
 
 
@@ -539,7 +539,7 @@ def test_unlit_indicator_ends_the_attempt_and_is_named():
 def test_green_status_starts_one_second_after_a_solid_line():
   ao = make()
   out, _, inp = run(ao, eligible(left_line_raw=11), 8.0)
-  assert out.lane == "NONE" and ao.block_reason == "왼쪽차선11"
+  assert out.lane == "NONE" and ao.block_reason == "왼쪽실선"
   inp, frames = replace(inp, left_line_raw=10), 0
   while ao.lane == "NONE":
     out, _, inp = run(ao, inp, DT)

@@ -160,7 +160,7 @@ class LaneMove:
 
   def _road(self, inp, ao, side, ego_side):
     name = SIDE_NAMES[side]
-    raw = inp.left_line_raw if side == "left" else inp.right_line_raw
+    raw = ao.line[side].steady(inp.now, inp.left_line_raw if side == "left" else inp.right_line_raw)
     return next((reason for ok, reason in (
       (inp.lines_sure, "차선 인식"),
       (raw in DASHED_LINES, "실선" if raw > 0 and raw % 10 == 1 else f"{name} 차선"),

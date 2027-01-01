@@ -272,10 +272,20 @@ def test_never_left_right_in_front_of_a_car_passed_on_its_right():
   for change, seconds in (({"left_leads": (), "left_bsd": True}, 2.0), ({"left_bsd": False, "left_rear_d": 8.0}, 0.5), ({"left_rear_d": 24.9}, 5.5)):
     _, _, inp = run(ao, replace(inp, **change), seconds)
   assert 40.0 < ao.passed_car.gap < 50.0
-  out, _, inp = run(ao, replace(inp, **SLOW_LEAD), 20.0)  # held up at 90 km/h: it is 10 km/h slower still
+  out, _, inp = run(ao, replace(inp, **SLOW_LEAD), 0.5)  # held up at 90 km/h: it is 10 km/h slower still
   assert out.lane == "NONE" and ao.block_reason.startswith("지나온차")
   out, _, inp = run(ao, inp, 8.0)
-  assert out.lane == "LEFT" and ao.passed_car.gap >= 100.0
+  assert out.lane == "LEFT" and ao.passed_car.gap >= 50.0
+
+
+def test_a_passed_car_as_fast_as_we_are_now_keeps_the_longer_gap():
+  ao = make()
+  inp = moved_right(ao)
+  _, _, inp = run(ao, replace(inp, left_leads=((4.0, -10 * KPH),)), 0.5)
+  _, _, inp = run(ao, replace(inp, left_leads=()), 24.0)
+  assert 60.0 < ao.passed_car.gap < 75.0
+  out, _, _ = run(ao, replace(inp, **{**SLOW_LEAD, "v_ego": ao.passed_car.speed - 1.0}), 5.0)
+  assert out.lane == "NONE" and ao.block_reason.startswith("지나온차")
 
 
 def test_passed_car_that_catches_up_again_is_left_to_the_sensors():

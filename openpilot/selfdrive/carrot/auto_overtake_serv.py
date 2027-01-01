@@ -10,7 +10,7 @@ The lane guidance (lane_guide_serv.py) asks for its changes through the same hel
 import math
 
 from openpilot.selfdrive.carrot.auto_overtake import (
-  DONE_LABELS, REASON_EXIT_NEAR, REASON_LEFTMOST, REASON_NO_SLOW_LEAD, SIDE_NAMES, AutoOvertake, OvertakeInput,
+  DONE_LABELS, LINE_REASONS, REASON_EXIT_NEAR, REASON_LEFTMOST, REASON_NO_SLOW_LEAD, SIDE_NAMES, AutoOvertake, OvertakeInput,
 )
 from openpilot.selfdrive.carrot.auto_overtake_button import OVERTAKE_ACTIVE_PARAM
 from openpilot.selfdrive.carrot.auto_overtake_tracks import ONCOMING_SPEED, side_cars
@@ -27,6 +27,7 @@ NEXT_LANE_MAX_M = 5.5
 CENTER_OFFSET_M = 1.0
 RIGHT_LANE_LOOK_M = 50.0  # the outer line is too uncertain farther ahead
 SWITCH_SHOW_S = 4.0
+GATE_KEEP_S = 0.7        # a closed gate is shown until it has been open this long
 # The app announces a camera kilometres ahead. Until it is this close it is no reason to pass without the added speed:
 # the slowdown for the camera itself has its own distance and always wins.
 CAMERA_NEAR_M = 500.0
@@ -207,11 +208,24 @@ class AutoOvertakeServMixin(LaneGuideServMixin):
       reason = ao.block_reason
       if reason == REASON_EXIT_NEAR and getattr(self, "xDistToTurn", 0) > 0:
         reason = f"분기{self.xDistToTurn / 1000:.1f}km앞"
+      why_left = f"({ao.right_reason})" if ao.side == "left" and ao.right_reason else ""
       if reason == REASON_LEFTMOST:
-        self.debugText += f" 추월불가:{reason}"  # not something to wait for: there is no lane to the left
+        text = f" 추월불가:{reason}"  # not something to wait for: there is no lane to the left
       else:
-        why_left = f"({ao.right_reason})" if ao.side == "left" and ao.right_reason else ""
-        self.debugText += f" 추월대기:{reason}" if reason else f" 추월준비:{SIDE_NAMES[ao.side]}{why_left}"  # which mirror to check
+        text = f" 추월대기:{reason}" if reason else f" 추월준비:{SIDE_NAMES[ao.side]}{why_left}"  # which mirror to check
+      self.debugText += self._steady_gate(text, now, not reason, reason.split("·")[0] in LINE_REASONS)
+
+  def _steady_gate(self, text, now, ready, line):
+    """Keep the shown gate until it has been open for a moment, or texts that take turns could not be read."""
+    shown, kind, was_ready, at, seen = getattr(self, "overtake_gate", ("", "", False, -1e9, -1e9))
+    new = "".join(c for c in text if not c.isdigit())
+    if new == kind:
+      at = now
+    elif not ready and now - seen < GATE_KEEP_S and now - at < GATE_KEEP_S and (line or not was_ready):
+      self.overtake_gate = (shown, kind, was_ready, at, now)
+      return shown
+    self.overtake_gate = (text, new, ready, now, now)
+    return text
 
   def _overtake_speed_ratio(self, CS):
     """Real speed / displayed speed. The display counts whole km/h, which would move every speed limit up and down."""
