@@ -17,7 +17,7 @@ from openpilot.selfdrive.controls.lib.desire_lib.constants import (
 )
 from openpilot.selfdrive.controls.lib.desire_lib.hidden_car import HiddenCar
 from openpilot.selfdrive.controls.lib.desire_lib.roadside import cars_beside
-from openpilot.selfdrive.controls.lib.desire_lib.side_guard import side_veto
+from openpilot.selfdrive.controls.lib.desire_lib.side_guard import marking_current, side_veto
 
 
 OVERTAKE_ARGS = ("LEFT", "RIGHT", "RIGHT_NOW")  # RIGHT_NOW: oncoming traffic, return without waiting for the indicator
@@ -163,7 +163,10 @@ class AutoOvertakeDesireMixin:
     """
     if self._overtake_requested(carrotMan):
       left = self.lane_change_direction == LaneChangeDirection.left
-      if left != (carrotMan.carrotArg == "LEFT") or self._overtake_veto(left):
+      # The request can outlive the dashed line during the indicator lead time.
+      raw = getattr(self.overtake_car, "leftLaneLine" if left else "rightLaneLine", -1)
+      if (left != (carrotMan.carrotArg == "LEFT") or self._overtake_veto(left) or
+          raw not in (10, 15, *YELLOW_DASHES) or not marking_current(self.overtake_car, time.monotonic())):
         self.overtake_signalling = False
         self.overtake_flashes = self.overtake_lit_frames = 0
         return False

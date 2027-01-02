@@ -47,11 +47,18 @@ class LineColour:
     self.solid_since = None
     self.solids = 0
     self.white_s = self.yellow_s = 0.0
-    self.last = self.lane_at = float("-inf")
+    self.last = self.lane_at = self.last_mark = self.last_white = float("-inf")
 
   def update(self, now, raw, v_ego, cars, changing, ours=False, motorway=False):
     """ours: we came from the lane behind this line ourselves."""
+    # Lost markings or a gap in updates must not carry another road's colours forward.
+    if not 0. <= now - self.last_mark <= WINDOW_S:
+      self.reset()
+    if raw // 10 in (1, 2):
+      self.last_mark = now
     self._update_colour(now, raw, v_ego, cars, changing, ours)
+    if raw in DASHED:
+      self.last_white = now
     if self._lane_behind(now, raw) and motorway:
       self.code = DASHED[0]
     if self.code in DASHED:
@@ -82,7 +89,8 @@ class LineColour:
     elif now - self.solid_since >= SOLID_RUN_S - 1e-6:
       return False
     both = self.white_s >= WHITE_MIN_S and self.white_s >= WHITE_MIN_SHARE * (self.white_s + self.yellow_s)
-    return (both or now - self.lane_seen <= LANE_SEEN_S) and self.solids <= SOLID_SHARE * len(self.marks)
+    return (now - self.last_white <= WINDOW_S and (both or now - self.lane_seen <= LANE_SEEN_S)
+            and self.solids <= SOLID_SHARE * len(self.marks))
 
   def _update_colour(self, now, raw, v_ego, cars, changing, ours):
     if changing:

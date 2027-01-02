@@ -19,7 +19,7 @@ from openpilot.selfdrive.carrot.lane_guide import EDGE_STD_MAX
 from openpilot.selfdrive.carrot.lane_guide_serv import LaneGuideServMixin
 from openpilot.selfdrive.carrot.signal_road_policy import navi_motorway
 from openpilot.selfdrive.controls.lib.desire_lib.roadside import cars_beside
-from openpilot.selfdrive.controls.lib.desire_lib.side_guard import sensor_fault, side_warning
+from openpilot.selfdrive.controls.lib.desire_lib.side_guard import marking_current, sensor_fault, side_warning
 
 OVERTAKE_EXIT_GUARD_M = 2000.0
 # radarState side leads are everything beyond 1.8 m from our path: an exit ramp, two lanes over, even a guardrail.
@@ -286,6 +286,7 @@ class AutoOvertakeServMixin(LaneGuideServMixin):
     right_edge = [e - a for x, a, e in zip(lines[2].x, lines[2].y, edges[1].y, strict=True) if x <= RIGHT_LANE_LOOK_M] \
       if len(lines) >= 4 and len(edges) == len(stds) == 2 and stds[1] <= EDGE_STD_MAX and len(edges[1].y) == len(lines[2].y) else []
 
+    markings = current("carState") and CS.canValid and marking_current(CS, now)
     return OvertakeInput(
       now=now,
       # Pressing the accelerator only overrides longActive; it neither cancels cruise nor a running pass.
@@ -301,8 +302,8 @@ class AutoOvertakeServMixin(LaneGuideServMixin):
       highway=bool(highway),
       lane=int(getattr(CS, "vehicleNaviCurrentLane", 0) or 0),
       lane_count=int(getattr(CS, "vehicleNaviLaneCount", 0) or 0),
-      left_line_raw=int(getattr(CS, "leftLaneLine", -1)),
-      right_line_raw=int(getattr(CS, "rightLaneLine", -1)),
+      left_line_raw=int(getattr(CS, "leftLaneLine", -1)) if markings else -1,
+      right_line_raw=int(getattr(CS, "rightLaneLine", -1)) if markings else -1,
       left_lane_prob=float(probs[0]) if probs else 0.0,
       right_lane_prob=float(probs[3]) if len(probs) >= 4 else 0.0,
       right_lane_width=(float(min(right_width)), float(max(right_width))) if right_width else (),

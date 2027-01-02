@@ -568,3 +568,11 @@ def test_gates_that_take_turns_are_shown_as_one_steady_text():
   assert shown[3:] == ["준비:왼쪽"]
   show("대기:왼쪽BSD", 0.05, line=False)
   assert shown[4:] == ["대기:왼쪽BSD"]  # a car: at once
+
+
+def test_stale_lane_stamp_cannot_request_a_change():
+  cs, sm, _, _ = make_inputs()
+  serv = Serv()
+  cs.laneLineInfoMonoTime = 99_000_000_000
+  run(serv, sm, cs, 100., 110)
+  assert serv.carrotArg not in ('LEFT', 'RIGHT')

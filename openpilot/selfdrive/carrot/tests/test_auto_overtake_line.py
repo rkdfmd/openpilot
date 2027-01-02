@@ -159,3 +159,16 @@ def test_lane_count_ignores_the_yellow_slips():
     line.update(i * DT, 20 if i % 20 < 10 else 10, 25.0, (), False, motorway=True)
   now = 99 * DT
   assert line.steady(now, 20) == 10 and line.steady(now, 11) == 11 and line.steady(now + 1.0, 20) == 20
+
+
+@pytest.mark.parametrize('gap', [0, 11, 21, None])
+def test_no_old_dashes_after_a_break(gap):
+  line = LineColour()
+  for i in range(100):
+    line.update(i * DT, 10, 25., (), False, motorway=True)
+  if gap is not None:
+    for i in range(100, 300):
+      line.update(i * DT, gap, 25., (), False, motorway=True)
+  for i in range(300, 350):
+    line.update(i * DT, 20, 25., (), False, motorway=True)
+    assert line.code != 10

@@ -6,6 +6,7 @@ from openpilot.selfdrive.controls.tests import test_desire_helper as base
 
 def make_car_state(left_blinker=False):
   car = base.make_car_state(left_blinker)
+  car.leftLaneLine = car.rightLaneLine = 10
   car.leftBlindspot = car.rightBlindspot = car.tbtRightRearBlocked = False
   car.tbtRearInputsAvailable = True
   car.brakePressed = False
@@ -302,3 +303,16 @@ class TestDesireHelperAutoOvertake:
         assert self.helper.lane_change_state == log.LaneChangeState.off, veto
         assert self.helper.desire == log.Desire.none
         assert self._signal() == log.LaneChangeDirection.none
+
+
+def test_last_overtake_gate_rechecks_the_marking():
+  import time
+  for raw, age in ((11, .01), (21, .01), (0, .01), (10, 1.)):
+    h = TestDesireHelperAutoOvertake()
+    h.setup_method()
+    cs = make_car_state()
+    cs.leftLaneLine = raw
+    cs.laneLineInfoMonoTime = int((time.monotonic() - age) * 1e9)
+    for _ in range(4):
+      h.helper.update(cs, SimpleNamespace(), True, .1, h.carrot_man, log.RadarState.new_message(), atc_valid=True)
+    assert h.helper.lane_change_state != log.LaneChangeState.laneChangeStarting

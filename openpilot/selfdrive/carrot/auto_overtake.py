@@ -587,13 +587,17 @@ class AutoOvertake:
             bool(self._front_block(inp, side, keep)) or
             self.beside[side].hidden or (side == "left" and self._passed_close()))
 
+  @staticmethod
+  def _map_excludes_right(inp):
+    return 0 < inp.lane_count < 3 or (0 < inp.lane_count < 15 and inp.lane == inp.lane_count)
+
   def _right_lane_reason(self, inp):
     """Why the lane on the right is not used, "" when it is an open lane of the road. None: no lane or no third one.
 
     A white dashed or a blue (bus-only) line on the left stands for a lane there. In the leftmost lane the map or the room
     up to the edge of the road has to show two more lanes on the right.
     """
-    if 0 < inp.lane_count < 3 or 0 < inp.lane_count < 15 and inp.lane == inp.lane_count:
+    if self._map_excludes_right(inp):
       return None
     mapped = 0 < inp.lane < inp.lane_count < 15  # a lane of the road by the map, there are three at least
     three = mapped or self.line["left"].code in DASHED_LINES or inp.left_line_raw // 10 == 3 or 3 <= inp.lane_count < 15 or self.right_lane.third
@@ -947,8 +951,12 @@ class AutoOvertake:
         return "right", ""
       faster_left = min(self._lane_kph(inp, "left"), inp.target_kph) - min(self._lane_kph(inp, "right"), inp.target_kph) > BETTER_KPH
       return ("left" if announced == "left" or faster_left else "right"), ""
-    if left == "" and right and announced != "left" and \
-       (right == SIDE_NAMES["right"] + "차로확인" or inp.now - self.right_open_at < RIGHT_RECENT_S):
+    # A recently clear right side may briefly show a passing car. The recency window
+    # starts the wait only. Keep its original deadline while the side clears.
+    recent = inp.now - self.right_open_at < RIGHT_RECENT_S
+    checking = right == SIDE_NAMES["right"] + "차로확인"
+    trace = right in ("오른쪽BSD", "오른쪽뒤차", "오른쪽옆차확인")
+    if left == "" and right and announced != "left" and (recent or checking or (trace and self.right_wait_since is not None)):
       if self.right_wait_since is None:
         self.right_wait_since = inp.now
       if inp.now - self.right_wait_since < RIGHT_WAIT_S:
@@ -1155,7 +1163,7 @@ class AutoOvertake:
     # Nothing left to pass: stay in the lane as well.
     line = self.line[direction].code
     if not returning and (line in (UNCLEAR, SOLID) or self._side_blocked(inp, direction, keep=True) or self.slow_lead is None or self._too_slow(inp) or
-                          (direction == "right" and (self._right_shape_lost(inp) or _finite(inp.right_end_m)))):
+                          (direction == "right" and (self._map_excludes_right(inp) or self._right_shape_lost(inp) or _finite(inp.right_end_m)))):
       lane = self._withdraw(inp)
       self._reset_maneuver(now)
       self.lane = lane

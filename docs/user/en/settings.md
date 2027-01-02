@@ -144,6 +144,8 @@ The current `carrot_settings.json` contains **232 parameters**. The driver-monit
 
 ## ATC · Auto Turn
 
+Right Lane First in General ATC and Stock Navi ATC applies on roads with at least three lanes in the same direction. The usual observation distance is 1.5 km, or 6 km for a newly added lane. A brief right-side detection prompts up to four seconds of rechecking. If the lane stays blocked, the system checks left. See [lane checks and exceptions](lane-change.md).
+
 General ATC and Stock Navi ATC each have an extra passing speed setting from 0 to 20 km/h. Both default to 0 km/h. A late lane change completion after cancellation cannot start a speed increase. If radar or rear monitoring data are missing for 1 second, or in an enforcement zone, the original speed is restored; the increase is applied again once the reason is gone. A new boost requires current rear-side and vehicle data. A confirmed radar blockage cancels an active boost immediately.
 
 Open either card directly under **ATC · Auto Turn** at the top of the first settings screen. Existing saved values and defaults are preserved.

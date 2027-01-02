@@ -528,3 +528,25 @@ def test_no_return_into_a_lane_about_to_end_unless_the_route_leaves_there(exit_n
     assert ao.return_reason == "오른쪽차로끝300m"
     run(ao, replace(inp, home_end_m=float("inf")), 5.0)
     assert ao.state != PASSING
+
+
+@pytest.mark.parametrize('trace', [{'right_bsd': True}, {'right_rear_d': 15.}, {'right_near': ((-3., -3.),)}])
+def test_recent_right_trace_waits_for_clearance(trace):
+  ao = make()
+  clear = replace(drive(ao, metres=1700.), **SLOW_LEAD, lead_radar=True)
+  out, _, inp = run(ao, replace(clear, **trace), .9)
+  assert out.lane == 'NONE'
+  for _ in range(100):
+    out, _, inp = run(ao, replace(clear, now=inp.now), DT)
+    if out.lane != 'NONE':
+      break
+  assert out.lane == 'RIGHT' and inp.now - clear.now >= .9 + 1.5 + 1. - DT
+
+
+@pytest.mark.parametrize('road', [{'lane_count': 2}, {'lane_count': 3, 'lane': 3}])
+def test_recheck_right_map_before_moving(road):
+  ao = make()
+  out, _, inp = run(ao, replace(drive(ao, metres=1700.), **SLOW_LEAD), 5.2)
+  assert out.lane == 'RIGHT'
+  out, _, _ = run(ao, replace(inp, lc_state=LC_PRE, lc_dir='right', **road), DT)
+  assert out.lane in WITHDRAWN
