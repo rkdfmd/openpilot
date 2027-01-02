@@ -278,6 +278,15 @@ class OvertakeInput:
       return not indexed or (self.lines_sure and self.left_lane_prob >= LEFT_LANE_PROB_MIN)
     return not 0.0 <= self.left_edge_m < RIGHT_LANE_WIDTH_M[0]
 
+  @property
+  def left_lane_shown(self):
+    """Something other than the colour of our line shows a lane on the left: the map, the room up to the edge or its outer line."""
+    if 1 <= self.lane <= self.lane_count < 15:
+      return self.lane > 1
+    if self.lines_sure and _finite(self.left_edge_m):
+      return self.left_edge_m >= RIGHT_LANE_WIDTH_M[0]
+    return _finite(self.left_lane_prob) and self.left_lane_prob >= LEFT_LANE_PROB_MIN
+
   def occupied(self, side):
     if side == "left":
       front, rear, groups = self.left_front_d, self.left_rear_d, (self.left_leads, self.left_near, self.left_beside)
@@ -308,6 +317,7 @@ class AutoOvertake:
     self.right_reason = ""       # why the right lane is not used although the road has one
     self.side = "left"            # where the next pass goes
     self.blocked_time = {"left": -math.inf, "right": -math.inf}
+    self.left_shown_at = -math.inf  # when something other than the line's colour last showed a lane on the left
     self.left_rear_max = 0.0      # longest rear distance shown so far; far enough proves that the value works
     self.right_rear_max = 0.0
     self.right_rear_track = deque()  # (time, distance) of the nearest car behind on the right
@@ -524,6 +534,10 @@ class AutoOvertake:
     if 1 <= inp.lane <= inp.lane_count < 15:
       return inp.lane >= 2
     return True
+
+  def _yellow_doubt(self, inp):
+    """Our left dashes stay yellow and nothing else shows a lane behind them. White a moment ago is not enough then."""
+    return self.line["left"].sustained_yellow(inp.now) and inp.now - self.left_shown_at > SHORT_S
 
   def _update_slow_lead(self, inp):
     """The slower car that a pass is for: it holds us up, or it is one of the clearly slower ones and will do so soon."""
@@ -867,6 +881,8 @@ class AutoOvertake:
     self.position.update(now, inp.left_line_m, inp.right_line_m, inp.lines_sure)
     changing = inp.lc_state in (LC_STARTING, LC_FINISHING)
     traffic = inp.radar_ok and any(_finite(d, vr) and inp.v_ego + vr >= RIGHT_LANE_USED_MPS for d, vr in inp.right_leads)
+    if inp.left_lane_shown:
+      self.left_shown_at = now
     for side, raw, cars in (("left", inp.left_line_raw, inp.left_leads), ("right", inp.right_line_raw, inp.right_leads)):
       self.line[side].update(now, raw, inp.v_ego, cars if inp.radar_ok else (), changing or self.position.shift != shift_was,
                              ours=side == "right" and self.state == PASSING and self.position.shift == -1, motorway=inp.highway)
@@ -930,6 +946,7 @@ class AutoOvertake:
       (line // 10 != 2, "왼쪽차선색확인" if inp.left_boundary_conflict else REASON_LEFTMOST),
       (line in DASHED_LINES, REASON_SOLID if line % 10 == 1 else f"왼쪽차선{line}"),
       (self._lane_position_ok(inp), REASON_LEFTMOST),
+      (not self._yellow_doubt(inp), "왼쪽차선색확인"),
       (inp.now >= self.left_blocked_until, "왼쪽재시도대기"),
       (_finite(inp.left_lane_prob) and inp.left_lane_prob >= LEFT_LANE_PROB_MIN, "왼쪽차로인식"),
     )
@@ -1178,7 +1195,7 @@ class AutoOvertake:
     marking = self.line[direction]
     # The camera calls the same dashes yellow for up to 3 s: only a yellow that is no slip ends the attempt.
     line = marking.code
-    yellow = marking.sustained_yellow(now) and line not in DASHED_LINES
+    yellow = marking.sustained_yellow(now) and line not in DASHED_LINES or direction == "left" and self._yellow_doubt(inp)
     if not returning and (yellow or line in (UNCLEAR, SOLID) or self._side_blocked(inp, direction, keep=True) or self.slow_lead is None or self._too_slow(inp) or
                           (direction == "right" and (self._map_excludes_right(inp) or self._right_shape_lost(inp) or _finite(inp.right_end_m)))):
       lane = self._withdraw(inp)

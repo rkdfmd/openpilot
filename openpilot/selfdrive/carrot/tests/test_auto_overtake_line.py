@@ -195,3 +195,35 @@ def test_white_history_does_not_open_a_pass_after_a_switch_to_yellow():
   for _ in range(240):
     out, _, inp = run(ao, replace(inp, lead_status=True, left_line_raw=20), DT)
     assert out.lane == "NONE" and ao.state == IDLE
+
+
+NO_LANE = ({"lane": 0, "lane_count": 0, "lines_sure": True, "left_edge_m": 1.0},
+           {"lane": 0, "lane_count": 0, "left_lane_prob": 0.1})
+
+
+@pytest.mark.parametrize("road", NO_LANE)
+def test_dashes_that_turn_yellow_for_good_need_other_evidence_of_a_lane(road):
+  asked = 0
+  for white in range(0, 60, 4):  # the change comes before, while and after the request is made
+    ao = make()
+    _, _, inp = run(ao, eligible(lane=0, lane_count=0, lead_status=False), 10.0)
+    _, _, inp = run(ao, replace(inp, lead_status=True), white * 0.1)
+    asked += ao.lane == "LEFT"
+    inp = replace(inp, left_line_raw=20, **road)
+    changed = inp.now
+    for _ in range(200):
+      out, _, inp = run(ao, inp, DT)
+      assert out.lane != "LEFT" or inp.now - changed <= 0.9
+  assert asked
+
+
+@pytest.mark.parametrize("road", [{"lane": 2, "lane_count": 3}, {"lane": 0, "lane_count": 0, "lines_sure": True, "left_edge_m": 4.4},
+                                  {"lane": 0, "lane_count": 0}])
+def test_a_lane_that_is_seen_is_used_through_three_yellow_seconds(road):
+  ao = make()
+  _, _, inp = run(ao, eligible(**road), 6.0)
+  assert ao.lane == "LEFT"
+  for frame in range(60):
+    # One odd frame of the model does not matter either.
+    out, _, inp = run(ao, replace(inp, left_line_raw=20, left_lane_prob=0.2 if frame % 20 == 10 else 0.9), DT)
+    assert out.lane == "LEFT"
