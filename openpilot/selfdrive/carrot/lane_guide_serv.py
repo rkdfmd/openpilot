@@ -11,6 +11,7 @@ import numpy as np
 
 from openpilot.selfdrive.carrot.auto_overtake import LC_FINISHING, LC_STARTING
 from openpilot.selfdrive.carrot.auto_overtake_lane import LanePosition
+from openpilot.selfdrive.carrot.auto_overtake_line import SOLID
 from openpilot.selfdrive.carrot.lane_guide import (
   EDGE_STD_MAX, SAME_POINT_M, EgoLane, Guide, RoadView, decide, guide_text, keeps_right_change_away, lane_points,
 )
@@ -120,8 +121,13 @@ class LaneGuideServMixin:
       if len(edges) == 2 and len(stds) >= 2 and len(edges[0].y) == len(edges[1].y) == len(near):
         found = float(np.mean(left - np.asarray(edges[0].y)[near])), float(np.mean(np.asarray(edges[1].y)[near] - right))
         edge_m = [m if std <= EDGE_STD_MAX and math.isfinite(m) else None for m, std in zip(found, stds[:2], strict=True)]
+    raw = self._lane_guide_lines(inp, now)
+    yellow = raw[0] // 10 == 2 or (raw[0] == SOLID and inp.left_line_raw // 10 == 2)
+    # A newly reported median without crossing a line can also be a lane ending. Wait for fresh evidence.
+    previous_left = self.lane_guide_ego.left.low > 0 and not self.lane_guide_step
     return RoadView(
-      now=now, v_ego=inp.v_ego, highway=highway, valid=inp.lines_sure, line_raw=self._lane_guide_lines(inp, now),
+      now=now, v_ego=inp.v_ego, highway=highway, valid=inp.lines_sure, line_raw=raw,
+      left_conflict=highway and yellow and (inp.left_boundary_conflict or previous_left),
       outer_prob=(inp.left_lane_prob, inp.right_lane_prob), edge_m=tuple(edge_m), width=width if math.isfinite(width) else 3.5,
       step=self.lane_guide_step, lost=position.unclear and changing)
 
@@ -138,9 +144,13 @@ class LaneGuideServMixin:
       return False
     try:
       self._lane_guide_receive(sm, now, inp.v_ego)
-      self.lane_guide_ego.update(self._lane_guide_view(sm, inp, now, highway))
+      view = self._lane_guide_view(sm, inp, now, highway)
+      self.lane_guide_ego.update(view)
       turn, distance = getattr(self, "xTurnInfo", -1), float(getattr(self, "xDistToTurn", 0))
       self.lane_guide = decide(self._lane_guide_ahead(), self.lane_guide_ego, highway, turn, distance)
+      # Keep an established lane while its observation ages, but never order a move on conflicting evidence.
+      if view.left_conflict and (self.lane_guide.need or not self.lane_guide_ego.left.low or not inp.left_boundary_conflict):
+        self.lane_guide = Guide(self.lane_guide.point)
     except (AttributeError, IndexError, KeyError, TypeError, ValueError):
       self.lane_guide, turn = Guide(), -1
       self.lane_guide_ego.forget()

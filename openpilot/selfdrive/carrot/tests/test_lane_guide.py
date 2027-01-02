@@ -486,3 +486,66 @@ def test_unreadable_inputs_change_nothing():
   car.sm['modelV2'] = None
   serv = car.drive(3.0, "fork right", navi(RIGHT_FORK), xTurnInfo=4, xDistToTurn=900)
   assert (serv.atcType, serv.carrotCmd) == ("fork right", "")
+
+
+@pytest.mark.parametrize("lane,count,edge,outer", [
+  (0, 3, True, .9), (2, 3, True, .9), (0, 0, False, .9), (0, 3, True, .15), (0, 3, False, .1), (1, 3, True, .9),
+])
+def test_motorway_middle_lane_stays_put_during_long_yellow_run(lane, count, edge, outer):
+  car = Car(3, 1)
+  cs, mv = car.sm['carState'], car.sm['modelV2']
+  cs.vehicleNaviCurrentLane, cs.vehicleNaviLaneCount = lane, count
+  car.drive(5., message=navi((1200, [STRAIGHT] * 3, (1,), ())))
+  cs.leftLaneLine = 20
+  mv.laneLineProbs = [outer, .95, .95, .9]
+  if not edge:
+    mv.roadEdgeStds = [1., 1.]
+  for frame in range(360):
+    cs.laneLineInfoMonoTime = int(car.now * 1e9)
+    s = car.drive(DT)
+    assert s.lane_guide.lane == (1, 1) and s.lane_guide.need == 0, frame
+    assert s.lane_guide_wanted is None and s.carrotArg not in ("RIGHT", "LEFT"), frame
+  car.look()
+  cs.laneLineInfoMonoTime = 0
+  assert car.drive(3.).lane_guide.lane == (1, 1)
+
+
+def test_yellow_with_no_prior_lane_is_ambiguous_but_median_is_still_first():
+  for pos in (0, 1):
+    car = Car(3, pos)
+    car.sm['carState'].leftLaneLine = 20
+    s = car.drive(8., message=navi((1100, [STRAIGHT] * 3, (1,), ())))
+    if pos == 0:
+      assert s.lane_guide.lane == (0, 0) and s.lane_guide.need == 1
+    else:
+      assert s.lane_guide.lane is None and s.lane_guide_wanted is None
+      assert s.carrotArg not in ("LEFT", "RIGHT")
+      car.look()
+      assert car.drive(3.).lane_guide.lane == (1, 1)
+
+
+@pytest.mark.parametrize("raw", [20, 21])
+def test_sudden_median_without_crossing_does_not_send_us_right(raw):
+  car = Car(3, 1)
+  car.drive(3., message=navi((1350, [STRAIGHT] * 3, (1,), ())))
+  car.lane = 0
+  car.look()  # The road edge and colour change but there is no lane crossing.
+  car.sm["carState"].leftLaneLine = raw
+  for _ in range(300):
+    s = car.drive(DT)
+    assert s.lane_guide.need == 0 and s.lane_guide_wanted is None
+    assert s.carrotArg != "RIGHT"
+
+
+def test_crossing_from_middle_to_first_is_still_counted():
+  car = Car(1, 1)
+  car.drive(3., message=navi((1300, [STRAIGHT] * 3, (1,), ())))
+  model = car.sm['modelV2']
+  assert car.serv.lane_guide.lane == (1, 1)
+  for left, right in [(-0.3, 3.3), (-3.3, 0.3)]:
+    model.laneLines[1].y, model.laneLines[2].y = [left] * 4, [right] * 4
+    car.drive(DT)
+  assert car.serv.lane_guide_step == -1
+  car.lane = 0
+  car.look()
+  assert car.drive(8.).lane_guide.lane == (0, 0)

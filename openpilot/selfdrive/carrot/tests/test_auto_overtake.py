@@ -919,7 +919,7 @@ def test_leaving_the_motorway_ends_a_waiting_pass():
 
 
 def test_leftmost_lane_is_named():
-  for kw in ({"left_line_raw": 21}, {"left_line_raw": 10, "lane": 1}):
+  for kw in ({"left_line_raw": 21, "lane": 1}, {"left_line_raw": 10, "lane": 1}):
     ao = make()
     run(ao, eligible(**kw), 6.0)
     assert ao.block_reason == "1차로"

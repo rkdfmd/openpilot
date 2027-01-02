@@ -16,7 +16,7 @@ from openpilot.selfdrive.carrot.auto_overtake_button import OVERTAKE_ACTIVE_PARA
 from openpilot.selfdrive.carrot.auto_overtake_tracks import ONCOMING_SPEED, side_cars
 from openpilot.selfdrive.carrot.auto_overtake_road import RightLaneAhead
 from openpilot.selfdrive.carrot.lane_guide import EDGE_STD_MAX
-from openpilot.selfdrive.carrot.lane_guide_serv import LaneGuideServMixin
+from openpilot.selfdrive.carrot.lane_guide_serv import LOOK_M, LaneGuideServMixin
 from openpilot.selfdrive.carrot.signal_road_policy import navi_motorway
 from openpilot.selfdrive.controls.lib.desire_lib.roadside import cars_beside
 from openpilot.selfdrive.controls.lib.desire_lib.side_guard import marking_current, sensor_fault, side_warning
@@ -283,6 +283,8 @@ class AutoOvertakeServMixin(LaneGuideServMixin):
     right_cars = right_leads + raw_more + side_leads(l for l in hugging if float(l.dPath) < -CENTER_OFFSET_M)
     right_width = [b - a for x, a, b in zip(lines[2].x, lines[2].y, lines[3].y, strict=True) if x <= RIGHT_LANE_LOOK_M] if len(lines) >= 4 else []
     edges, stds = model.roadEdges, list(model.roadEdgeStds)
+    left_edge = [a - e for x, a, e in zip(lines[1].x, lines[1].y, edges[0].y, strict=True) if x <= LOOK_M] \
+      if len(lines) >= 3 and len(edges) == len(stds) == 2 and stds[0] <= EDGE_STD_MAX and len(edges[0].y) == len(lines[1].y) == len(lines[1].x) else []
     right_edge = [e - a for x, a, e in zip(lines[2].x, lines[2].y, edges[1].y, strict=True) if x <= RIGHT_LANE_LOOK_M] \
       if len(lines) >= 4 and len(edges) == len(stds) == 2 and stds[1] <= EDGE_STD_MAX and len(edges[1].y) == len(lines[2].y) else []
 
@@ -307,6 +309,7 @@ class AutoOvertakeServMixin(LaneGuideServMixin):
       left_lane_prob=float(probs[0]) if probs else 0.0,
       right_lane_prob=float(probs[3]) if len(probs) >= 4 else 0.0,
       right_lane_width=(float(min(right_width)), float(max(right_width))) if right_width else (),
+      left_edge_m=float(min(left_edge)) if left_edge else math.nan,
       right_edge_m=float(min(right_edge)) if right_edge else math.nan,
       left_line_m=-float(lines[1].y[0]) if has_lines else None,
       right_line_m=float(lines[2].y[0]) if has_lines else None,

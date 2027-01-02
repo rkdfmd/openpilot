@@ -155,6 +155,8 @@ Carrot Web 설정 화면에서는 다음 기능을 사용할 수 있습니다.
 | 공통 ATC | `AutoTurnControl`, `AutoTurnControlSpeedTurn`, `AutoTurnControlTurnEnd`, `AutoTurnDistOffset`, `LaneGuideMode`(카롯 앱 차로 안내: 0 끔·1 표시·2 ATC 보정, 오른쪽 전용 차로에서는 오른쪽 차선변경 안 함·3 자동 이동), `AutoTurnMapChange`, `AutoOvertake`; 우회전 전 차로변경 거리는 `AutoTurnControl` 상세의 `AutoTurnControlRightLaneChange`, 자동 추월 세부값은 `AutoOvertake` 상세의 `AutoOvertakeSpeedDiff`, `AutoOvertakeTime`, `AutoOvertakeBoost`(추월 중 추가 속도 0~20km/h, 기본 0), `AutoOvertakeReturnDelay`, `AutoOvertakeEnforcement`, `AutoOvertakeRightFirst`(3차로 이상에서 오른쪽 차로 먼저). 자동 추월은 시동 때마다 꺼진 상태로 시작하며 LFA 버튼을 3초 미만으로 길게 눌러 켜고 끔 |
 | 순정 내비 ATC | `VehicleNaviRouteDrive`, `VehicleNaviAtcSeparateSettings`, `VehicleNaviAtcMode`, `VehicleNaviAtcTurnSpeed`, `VehicleNaviAtcHighwaySpeed`, `UseHiPass`, `VehicleNaviAtcTurnEnd`, `VehicleNaviAtcDistOffset`, `VehicleNaviAtcOvertake`, `VehicleNaviAtcMapChange`, `VehicleNaviAtcRightLaneChange`; 순정 내비 자동 추월 세부값은 `VehicleNaviAtcOvertake` 상세의 `VehicleNaviAtcOvertakeSpeedDiff`, `VehicleNaviAtcOvertakeTime`, `VehicleNaviAtcOvertakeBoost`, `VehicleNaviAtcOvertakeReturnDelay`, `VehicleNaviAtcOvertakeEnforcement`, `VehicleNaviAtcOvertakeRightFirst` |
 
+고속도로에서 왼쪽 노란선과 차로 위치 정보가 엇갈리면 `LaneGuideMode`는 권장 차로로 자동 이동을 요청하지 않습니다. 왼쪽 추월이 보류되는 이유는 `왼쪽차선색확인`으로 표시됩니다.
+
 `AutoOvertakeBoost`·`VehicleNaviAtcOvertakeBoost`(추월 속도 추가)는 한쪽만 정하면 두 안내 모두에 적용됩니다. 0인 쪽은 다른 쪽 값을 따르고, 둘 다 0이면 더하지 않습니다.
 
 `AutoOvertakeReturnDelay`·`VehicleNaviAtcOvertakeReturnDelay`(복귀 대기)는 추월한 차가 뒤로 멀어지는 것을 확인할 수 없을 때만 기다리는 시간입니다. 확인되면 기다리지 않고 복귀를 시작합니다.

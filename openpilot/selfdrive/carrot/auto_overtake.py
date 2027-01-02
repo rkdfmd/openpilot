@@ -29,7 +29,7 @@ from dataclasses import dataclass, field
 from openpilot.selfdrive.carrot.auto_overtake_lane import LanePosition, RightLane
 from openpilot.selfdrive.carrot.auto_overtake_steady import SHORT_S, Steady
 from openpilot.selfdrive.carrot.auto_overtake_tracks import FallingBack, PassedCar, TargetCar
-from openpilot.selfdrive.carrot.auto_overtake_line import SOLID, UNCLEAR, LineColour, dashed
+from openpilot.selfdrive.carrot.auto_overtake_line import SOLID, UNCLEAR, LineColour
 from openpilot.selfdrive.controls.lib.desire_lib.hidden_car import STEADY_LIMIT_S, HiddenCar
 from openpilot.selfdrive.controls.lib.desire_lib.side_guard import close_corner, close_track
 
@@ -230,6 +230,7 @@ class OvertakeInput:
   left_lane_prob: float = 0.0     # model left outer line probability
   right_lane_prob: float = 0.0    # model right outer line probability
   right_lane_width: tuple = ()    # (narrowest, widest) right lane ahead
+  left_edge_m: float = math.nan   # from our left line to the edge, only for checking a yellow boundary
   right_edge_m: float = math.nan  # from our right line to the edge of the road, nan = not clear
   right_end_m: float = math.inf   # the lane on the right ends or becomes an exit there
   home_end_m: float = math.inf    # the same, about to happen: no return into it
@@ -263,6 +264,19 @@ class OvertakeInput:
   signalling: bool = False        # modelV2 requests the indicator for a lane change
   slot_owned: bool = True         # nobody else wrote the carrotMan command slot
   slot_quiet: bool = True         # no foreign command in the last CMD_SPACING_S
+
+  @property
+  def left_boundary_conflict(self):
+    """Evidence against calling a yellow line the median. Never permission to cross it."""
+    if not self.highway:
+      return False
+    indexed = 1 <= self.lane <= self.lane_count < 15
+    if indexed and self.lane > 1:
+      return True
+    if not self.lines_sure or not _finite(self.left_edge_m):
+      # Lane count alone and a missing outer marking cannot confirm the median.
+      return not indexed or (self.lines_sure and self.left_lane_prob >= LEFT_LANE_PROB_MIN)
+    return not 0.0 <= self.left_edge_m < RIGHT_LANE_WIDTH_M[0]
 
   def occupied(self, side):
     if side == "left":
@@ -913,7 +927,7 @@ class AutoOvertake:
     checks = (
       (line != UNCLEAR, "왼쪽차선색확인"),
       (line > 0, "차선정보없음"),
-      (line // 10 != 2, REASON_LEFTMOST),  # yellow: the centre line or median, nothing to the left
+      (line // 10 != 2, "왼쪽차선색확인" if inp.left_boundary_conflict else REASON_LEFTMOST),
       (line in DASHED_LINES, REASON_SOLID if line % 10 == 1 else f"왼쪽차선{line}"),
       (self._lane_position_ok(inp), REASON_LEFTMOST),
       (inp.now >= self.left_blocked_until, "왼쪽재시도대기"),
@@ -1011,8 +1025,8 @@ class AutoOvertake:
       return
     if self.ready.time < READY_CONFIRM_S - 1e-6 or now - self.last_cmd_time < CMD_SPACING_S:
       return
-    if not dashed(self.line[side].raw):
-      return  # a solid frame on a dashed line: not on this one
+    if self.line[side].raw not in DASHED_LINES:
+      return  # Keep readiness through colour flicker but start only on a fresh white dash.
     self.original_kph = inp.v_cruise_kph
     self.restore_pending = False
     self.boost_allowed = self.boost_kph > 0  # whether it may be raised right now is decided in the left lane
@@ -1161,7 +1175,8 @@ class AutoOvertake:
         self._hold_return(inp)
         return
     # Nothing left to pass: stay in the lane as well.
-    line = self.line[direction].code
+    marking = self.line[direction]
+    line = marking.raw if marking.sustained_yellow(now) else marking.code
     if not returning and (line in (UNCLEAR, SOLID) or self._side_blocked(inp, direction, keep=True) or self.slow_lead is None or self._too_slow(inp) or
                           (direction == "right" and (self._map_excludes_right(inp) or self._right_shape_lost(inp) or _finite(inp.right_end_m)))):
       lane = self._withdraw(inp)

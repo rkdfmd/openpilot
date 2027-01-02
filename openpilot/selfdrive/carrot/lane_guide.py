@@ -190,6 +190,7 @@ class RoadView:
   width: float = 3.5
   step: int = 0                     # lanes crossed in this frame, negative = left
   lost: bool = False                # we may have changed lanes unseen
+  left_conflict: bool = False       # yellow contradicts the lane number or road shape
 
 
 class EgoLane:
@@ -212,7 +213,8 @@ class EgoLane:
     keep_m = KEEP_HIGHWAY_M if view.highway else KEEP_CITY_M
     width = min(max(view.width, WIDTH_M[0]), WIDTH_M[1])
     for i, (side, shoulder) in enumerate(((self.left, SHOULDER_LEFT_M), (self.right, SHOULDER_RIGHT_M))):
-      seen = _lanes_seen(view.line_raw[i], view.outer_prob[i], view.edge_m[i], width, shoulder) if view.valid and not view.step else None
+      observe = view.valid and not view.step and not (i == 0 and view.left_conflict)
+      seen = _lanes_seen(view.line_raw[i], view.outer_prob[i], view.edge_m[i], width, shoulder) if observe else None
       side.update(view.now, metres, seen, keep_m)
 
   def index(self, count, highway):

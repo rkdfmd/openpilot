@@ -43,7 +43,7 @@ def test_without_a_car_seen_there_it_waits_with_one_steady_text(pattern):
 
 def test_a_yellow_line_with_white_frames_stays_the_end_of_the_road():
   ao = make()
-  _, _, inp = run(ao, eligible(left_line_raw=21), 6.0)
+  _, _, inp = run(ao, eligible(lane=1, left_line_raw=21), 6.0)
   _, inp = play(ao, inp, (2, 30), 4.0)
   texts, _ = play(ao, inp, (2, 30), 20.0)
   assert texts == ["1차로"] and ao.state == IDLE
@@ -121,8 +121,11 @@ def test_solid_slips_do_not_end_the_wait_but_a_solid_line_is_never_crossed():
   _, _, inp = run(ao, eligible(), 3.5)
   for raw, seconds in ((20, 0.3), (21, 0.05), (10, 0.3), (11, 0.05), (20, 0.5)):
     _, _, inp = run(ao, replace(inp, left_line_raw=raw), seconds)
-  out, _, inp = run(ao, inp, 1.0)
+  assert ao.lane == "NONE"  # still yellow, despite the earlier white dashes
+  out, _, inp = run(ao, replace(inp, left_line_raw=10), 1.0)
   assert out.lane == "LEFT"
+  out, _, inp = run(ao, replace(inp, left_line_raw=20), 1.0)
+  assert out.lane != "LEFT"  # persistent yellow withdraws the request before the crossing
   for raw in (11, 21):
     ao = make()
     _, inp = play(ao, eligible(), (10, 10), 0.8, other=20)
@@ -132,7 +135,7 @@ def test_solid_slips_do_not_end_the_wait_but_a_solid_line_is_never_crossed():
 
 def test_only_yellow_is_the_end_of_the_road_also_dashed():
   ao = make()
-  out, _, _ = run(ao, eligible(left_line_raw=20), 30.0)
+  out, _, _ = run(ao, eligible(lane=1, left_line_raw=20), 30.0)
   assert out.lane == "NONE" and ao.block_reason == "1차로"
 
 
@@ -172,3 +175,22 @@ def test_no_old_dashes_after_a_break(gap):
   for i in range(300, 350):
     line.update(i * DT, 20, 25., (), False, motorway=True)
     assert line.code != 10
+
+
+@pytest.mark.parametrize("raw", [20, 21])
+@pytest.mark.parametrize("lane,count,edge", [(2, 3, 1.), (0, 0, 4.4), (0, 3, float("nan")), (1, 3, 4.4)])
+def test_conflicting_yellow_waits_without_granting_a_left_change(raw, lane, count, edge):
+  ao = make()
+  inp = eligible(left_line_raw=raw, lane=lane, lane_count=count, lines_sure=True, left_edge_m=edge)
+  for _ in range(240):
+    out, _, inp = run(ao, inp, DT)
+    assert out.lane == "NONE" and ao.state == IDLE
+    assert ao.block_reason == "왼쪽차선색확인"
+
+
+def test_white_history_does_not_open_a_pass_after_a_switch_to_yellow():
+  ao = make()
+  _, _, inp = run(ao, eligible(lead_status=False), 10.)
+  for _ in range(240):
+    out, _, inp = run(ao, replace(inp, lead_status=True, left_line_raw=20), DT)
+    assert out.lane == "NONE" and ao.state == IDLE

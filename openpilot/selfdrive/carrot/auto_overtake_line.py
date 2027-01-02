@@ -66,8 +66,13 @@ class LineColour:
     elif motorway and raw // 10 == 2 and raw % 10 == 1 and now - self.lane_at <= LANE_KEPT_S:
       self.code = SOLID
 
+  def sustained_yellow(self, now):
+    return self.yellow_since is not None and now - self.yellow_since >= YELLOW_RUN_S
+
   def steady(self, now, raw):
     """For the lane count: yellow only where it is not a slip of the camera."""
+    if self.sustained_yellow(now):
+      return raw
     return self.code if raw // 10 == 2 and self.code in (DASHED[0], SOLID) and 0.0 <= now - self.last <= 0.5 else raw
 
   def _lane_behind(self, now, raw):
@@ -108,8 +113,7 @@ class LineColour:
       return  # solid, blue or unknown: as reported
     colours = [c for _, c in self.seen]
     flips = sum(a != b for a, b in zip(colours, colours[1:], strict=False))
-    lasting = yellow and now - self.yellow_since >= YELLOW_RUN_S
-    if flips == 0 or lasting:
+    if flips == 0 or self.sustained_yellow(now):
       return
     white = colours.count(False) / len(colours)
     if now - self.lane_seen <= LANE_SEEN_S and white >= WHITE_SHARE:
