@@ -1,7 +1,7 @@
 """lfa2: 모던 화면이 안 뜨고 구버전 화면으로 부팅되는 것을 줄인다. renderer_select 가 고르기 직전에 한 번 부른다.
 
-renderer_select 는 모던 화면을 그린 지 5분 안에 전원이 끊기면 화면 탓으로 보고 다음 부팅을 구버전으로 하고, 두 번 이어지면
-설정을 다시 쓸 때까지 구버전에 머문다. 차에서는 짧게 타고 시동을 끄는 것이 보통이라 그 기록만으로는 탓할 수 없다. 여기서는
+renderer_select 는 모던 화면을 그린 지 5분 안에 전원이 끊기면 다음 부팅을 구버전으로 하고, 같은 버전에서 세 부팅 연속으로
+실패하면 업데이트하거나 설정을 다시 쓸 때까지 구버전에 머문다. 차에서는 짧게 타고 시동을 끄는 것이 보통이라 그 기록만으로는 탓할 수 없다. 여기서는
 - 그리다가 꺼진 것은 이어서 세 번째부터만 실패로 둔다.
 - 계속 막힌 상태가 되면 구버전으로 한 번 부팅한 뒤 다시 시도한다.
 - 한 부팅 안에서 화면이 죽으면 한 번은 다시 시도한다.
@@ -34,7 +34,7 @@ def _forgive(failures) -> list[str]:
   boot, notes = failures._boot, []
   if not boot:
     return notes
-  own, history = failures._read(_path()), failures._read(failures._history_path)
+  own, history = failures._read(_path()), failures._history()
   before, known = dict(own), dict(history)
   own['toggle'] = failures._toggle
 
@@ -50,9 +50,9 @@ def _forgive(failures) -> list[str]:
     own['offs'] = 0
   own['boot'] = boot
 
-  if history.get('deaths', 0) >= select.MAX_DEVICE_DEATHS or history.get('boots', 0) >= select.MAX_FAILED_BOOTS:
+  if history.get('boots', 0) >= select.MAX_FAILED_BOOTS:
     if own.setdefault('blocked', boot) != boot:
-      for key in ('deaths', 'boots', 'failed'):
+      for key in ('boots', 'failed'):
         history.pop(key, None)
       own.pop('blocked')
       notes.append('blocked, and one boot with the other screen is over')
@@ -74,7 +74,7 @@ def _retry_now(failures) -> list[str]:
   if _gone(select.RUNNING):
     failures.record('the UI process died', display_lost=True)
   state = failures._read(select.BOOT_STATE)
-  history = failures._read(failures._history_path)
+  history = failures._history()
   # a boot that starts with the old screen because of the last one stays there
   if not state.get('failed') or history.get('failed') != failures._boot:
     return []

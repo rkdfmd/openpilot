@@ -316,7 +316,7 @@ Stock-navigation curve deceleration and junction acceleration assistance default
 
 [Carrot Cruise Mode](cruise-gap.md#carrot-cruise) 0 keeps standard control. In mode 3, set [LFA Button Mode](buttons-presets.md#button-modes) to 2, then tap and release LFA. Gray **Carrot** on comma four means standby. Engage regular cruise separately. With CarrotPilot controlling speed, the label turns green when Parallax assists, for example on approach to a signal stop or a guided turn.
 
-With NOO v8 in mode 3, both models and radar can agree to assist with slowing behind a moving lead during gray standby. There is no separate switch. V4.4.6 highway lane centering requires eligible Parallax steering. Mode 1 and deceleration-only sections exclude it. Review the version and cautions in the [model dialog](carrot-web.md).
+With NOO v8 in mode 3, both models and radar can agree to assist with slowing behind a moving lead during gray standby. There is no separate switch. V4.4.8 highway lane centering requires eligible Parallax steering. Mode 1 and deceleration-only sections exclude it. Review the version and cautions in the [model dialog](carrot-web.md).
 
 `MyDrivingMode` is `1` eco, `2` safe, `3` normal, or `4` high speed. High-speed mode ignores traffic-light control and increases acceleration tendency, so read its behavior before selecting it.
 
@@ -521,10 +521,12 @@ Open Settings → Display → Brightness & View. The two choices work independen
 - **Onroad Graphics** (`CarrotUiRenderer`) defaults to Modern (`1`). Modern changes the layout of speed, lead distance, lanes, turn guidance and alerts. Home and Settings stay the same.
   - If Modern is selected and no matching library is available, the device builds one at startup. Downloading missing Rust tools takes about 100 MB and can delay startup.
   - If the build fails, the device tries a compatible earlier version of Modern. The UI falls back to Legacy if Modern cannot start.
-  - Only after the power went off within 5 minutes of Modern appearing three times in a row does the next boot use Legacy, and the boot after that tries Modern again. If Modern stops during a drive, it is started once more.
+  - After Modern fails on three consecutive boots of the same version, the device stays on Legacy. Leave Modern selected to retry it after an update. If the device loses power during the first five minutes of rendering, it uses Legacy for one boot on that version. These interruptions do not count as renderer failures.
 - **Carrot Web Version** (`CarrotWebMode`) defaults to Modern (`1`) on the standard external web service on comma 3, 3X and 4. See [connection and recovery](carrot-web.md#web-version).
 
 Check the display, alerts and touch response while parked. To switch back, select `0` for the affected option and reboot.
+
+This branch (`lfa2`) retries Modern more often. Legacy is used for one boot only after the power went off within five minutes of rendering three times in a row. After failures on three consecutive boots it is used for one boot as well, and the boot after that tries Modern again. If Modern stops during a drive, it is started once more.
 
 ## System
 

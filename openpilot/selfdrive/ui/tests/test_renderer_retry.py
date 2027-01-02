@@ -59,10 +59,25 @@ def test_one_more_try_after_a_crash_in_the_same_boot(device, host):  # noqa: F81
 
 def test_a_permanent_block_ends_after_one_boot(device, host):  # noqa: F811
   failures = rs.Failures()
-  rs._write_json(failures._history_path, {'toggle': failures._toggle, 'deaths': 2, 'boots': 2, 'tried': 'x', 'failed': 'x', 'reason': 'r'})
+  rs._write_json(failures._history_path, {'toggle': failures._toggle, 'commit': failures._commit, 'boots': rs.MAX_FAILED_BOOTS,
+                                             'tried': 'x', 'failed': 'x', 'reason': 'r'})
   assert not start()
   device.reboot('boot-2')
   assert start()
+
+
+def test_nothing_is_missing_in_renderer_select(device, host):  # noqa: F811
+  """prepare() goes on without a second try after an error: a name that upstream drops would bring the old screen back unnoticed."""
+  for boot in ('a', 'b', 'c', 'd'):
+    drive(device, host, boot)
+  assert not [line for line in device.logs if 'no second try' in line]
+
+
+def test_a_new_version_starts_modern_at_once(device, host):  # noqa: F811
+  for boot in ('a', 'b', 'c'):
+    drive(device, host, boot)
+  device.commit = 'b' * 40
+  assert drive(device, host, 'updated')
 
 
 def test_a_running_screen_is_left_alone(device, host):  # noqa: F811
