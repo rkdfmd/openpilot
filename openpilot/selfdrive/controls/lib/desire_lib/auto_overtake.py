@@ -165,11 +165,12 @@ class AutoOvertakeDesireMixin:
       left = self.lane_change_direction == LaneChangeDirection.left
       # The request can outlive the dashed line during the indicator lead time.
       raw = getattr(self.overtake_car, "leftLaneLine" if left else "rightLaneLine", -1)
-      if (left != (carrotMan.carrotArg == "LEFT") or self._overtake_veto(left) or
-          raw not in (10, 15, *YELLOW_DASHES) or not marking_current(self.overtake_car, time.monotonic())):
+      if left != (carrotMan.carrotArg == "LEFT") or self._overtake_veto(left):
         self.overtake_signalling = False
         self.overtake_flashes = self.overtake_lit_frames = 0
         return False
+      if raw not in (10, 15, *YELLOW_DASHES) or not marking_current(self.overtake_car, time.monotonic()):
+        return False  # not on this frame. AutoOvertake withdraws when it lasts; the flashes seen so far still count
     if driver_enabled:
       return True
     if not self._overtake_requested(carrotMan):

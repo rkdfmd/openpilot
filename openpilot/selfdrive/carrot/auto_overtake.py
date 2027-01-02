@@ -29,7 +29,7 @@ from dataclasses import dataclass, field
 from openpilot.selfdrive.carrot.auto_overtake_lane import LanePosition, RightLane
 from openpilot.selfdrive.carrot.auto_overtake_steady import SHORT_S, Steady
 from openpilot.selfdrive.carrot.auto_overtake_tracks import FallingBack, PassedCar, TargetCar
-from openpilot.selfdrive.carrot.auto_overtake_line import SOLID, UNCLEAR, LineColour
+from openpilot.selfdrive.carrot.auto_overtake_line import SOLID, UNCLEAR, LineColour, dashed
 from openpilot.selfdrive.controls.lib.desire_lib.hidden_car import STEADY_LIMIT_S, HiddenCar
 from openpilot.selfdrive.controls.lib.desire_lib.side_guard import close_corner, close_track
 
@@ -1025,8 +1025,8 @@ class AutoOvertake:
       return
     if self.ready.time < READY_CONFIRM_S - 1e-6 or now - self.last_cmd_time < CMD_SPACING_S:
       return
-    if self.line[side].raw not in DASHED_LINES:
-      return  # Keep readiness through colour flicker but start only on a fresh white dash.
+    if not dashed(self.line[side].raw):
+      return  # a solid frame on a dashed line: not on this one
     self.original_kph = inp.v_cruise_kph
     self.restore_pending = False
     self.boost_allowed = self.boost_kph > 0  # whether it may be raised right now is decided in the left lane
@@ -1176,8 +1176,10 @@ class AutoOvertake:
         return
     # Nothing left to pass: stay in the lane as well.
     marking = self.line[direction]
-    line = marking.raw if marking.sustained_yellow(now) else marking.code
-    if not returning and (line in (UNCLEAR, SOLID) or self._side_blocked(inp, direction, keep=True) or self.slow_lead is None or self._too_slow(inp) or
+    # The camera calls the same dashes yellow for up to 3 s: only a yellow that is no slip ends the attempt.
+    line = marking.code
+    yellow = marking.sustained_yellow(now) and line not in DASHED_LINES
+    if not returning and (yellow or line in (UNCLEAR, SOLID) or self._side_blocked(inp, direction, keep=True) or self.slow_lead is None or self._too_slow(inp) or
                           (direction == "right" and (self._map_excludes_right(inp) or self._right_shape_lost(inp) or _finite(inp.right_end_m)))):
       lane = self._withdraw(inp)
       self._reset_maneuver(now)

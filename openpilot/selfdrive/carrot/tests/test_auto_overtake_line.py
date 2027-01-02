@@ -121,11 +121,12 @@ def test_solid_slips_do_not_end_the_wait_but_a_solid_line_is_never_crossed():
   _, _, inp = run(ao, eligible(), 3.5)
   for raw, seconds in ((20, 0.3), (21, 0.05), (10, 0.3), (11, 0.05), (20, 0.5)):
     _, _, inp = run(ao, replace(inp, left_line_raw=raw), seconds)
-  assert ao.lane == "NONE"  # still yellow, despite the earlier white dashes
   out, _, inp = run(ao, replace(inp, left_line_raw=10), 1.0)
   assert out.lane == "LEFT"
-  out, _, inp = run(ao, replace(inp, left_line_raw=20), 1.0)
-  assert out.lane != "LEFT"  # persistent yellow withdraws the request before the crossing
+  out, _, inp = run(ao, replace(inp, left_line_raw=20), 3.0)
+  assert out.lane == "LEFT"  # the camera in the car calls the same dashes yellow for up to 3 s
+  out, _, inp = run(ao, inp, 1.2)
+  assert out.lane != "LEFT"  # longer than that is no slip: withdrawn before the crossing
   for raw in (11, 21):
     ao = make()
     _, inp = play(ao, eligible(), (10, 10), 0.8, other=20)

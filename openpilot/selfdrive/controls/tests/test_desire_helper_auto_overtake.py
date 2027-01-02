@@ -305,6 +305,19 @@ class TestDesireHelperAutoOvertake:
         assert self._signal() == log.LaneChangeDirection.none
 
 
+def test_one_solid_frame_does_not_restart_the_flashes():
+  h = TestDesireHelperAutoOvertake()
+  h.setup_method()
+  h.helper.overtake_car, h.helper.overtake_radar = make_car_state(), log.RadarState.new_message()
+  h.helper.beside, h.helper.carrot_fresh = [SimpleNamespace(hidden=False)] * 2, True
+  h.helper.lane_change_direction = log.LaneChangeDirection.left
+  h.helper.overtake_signalling, h.helper.overtake_flashes = True, 3
+  for raw, start in ((10, True), (11, False), (21, False), (20, True)):
+    h.helper.overtake_car.leftLaneLine = raw
+    assert h.helper._overtake_signalled(False, h.carrot_man) is start
+    assert h.helper.overtake_flashes == 3 and h.helper.overtake_signalling
+
+
 def test_last_overtake_gate_rechecks_the_marking():
   import time
   for raw, age in ((11, .01), (21, .01), (0, .01), (10, 1.)):
